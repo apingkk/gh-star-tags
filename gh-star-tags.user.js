@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         GitHub 星标分类（标签管理）
 // @namespace    https://eta.local/gh-star-tags
-// @version      2.3.0
-// @description  给 GitHub 星标仓库打标签分类；左侧垂直标签树、标签排序管理、深浅色自适应、坚果云 WebDAV 同步｜AI 生成的自用脚本
+// @version      2.4.0
+// @description  给 GitHub 星标仓库打标签分类；左侧垂直标签树（支持排序/反转、展开记忆）、深浅色自适应、坚果云 WebDAV 同步｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        https://github.com/*
 // @grant        GM_getValue
@@ -34,9 +34,13 @@
     lastSync: 0
   });
 
-  var ui = GM_getValue(UI_KEY, { fab: true });
-  if (!ui || typeof ui !== 'object') ui = { fab: true };
+  var ui = GM_getValue(UI_KEY, null);
+  if (!ui || typeof ui !== 'object') ui = {};
   if (typeof ui.fab !== 'boolean') ui.fab = true;
+  if (ui.sortMode !== 'alpha' && ui.sortMode !== 'default') ui.sortMode = 'default';
+  ui.sortRev = !!ui.sortRev;
+  if (!Array.isArray(ui.expanded)) ui.expanded = [];
+  if (typeof ui.lastPanel !== 'string') ui.lastPanel = 'manager';
 
   function save() {
     GM_setValue(KEY, state);
@@ -291,6 +295,8 @@
     '.sbar.open{transform:none}' +
     '.sbar-hd{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid var(--border);font-size:13px;font-weight:600;gap:8px}' +
     '.sbar-hd button{padding:2px 8px;font-size:12px}' +
+    '.sbar-hd-r{display:flex;gap:6px;align-items:center}' +
+    '.sbar-ft button.on{background:var(--accent);border-color:var(--accent);color:#fff}' +
     '.sbar-bd{flex:1;overflow:auto;padding:8px;-webkit-overflow-scrolling:touch}' +
     '.sbar-ft{display:flex;gap:8px;padding:8px;border-top:1px solid var(--border)}' +
     '.sbar-ft button{flex:1}' +
@@ -322,7 +328,7 @@
     shadow = host.attachShadow({ mode: 'open' });
     shadow.innerHTML = '<style>' + CSS + '</style>' +
       '<div class="sbar" id="sbar">' +
-        '<div class="sbar-hd"><span>🏷 星标分类</span><button id="sbar-close">收起</button></div>' +
+        '<div class="sbar-hd"><span>🏷 星标分类</span><span class="sbar-hd-r"><button id="sbar-sort" title="排序">⇅</button><button id="sbar-close">收起</button></span></div>' +
         '<div class="sbar-bd" id="sbar-tree"></div>' +
         '<div class="sbar-ft"><button id="sbar-manage">🏷 管理</button><button id="sbar-settings">⚙ 设置</button></div>' +
       '</div>' +
@@ -350,14 +356,14 @@
     });
     shadow.querySelector('#sbar-close').addEventListener('click', closeSidebar);
     sbarMask.addEventListener('click', closeSidebar);
-    shadow.querySelector('#sbar-manage').addEventListener('click', function () {
-      closeSidebar();
-      openManager();
-    });
+    shadow.querySelector('#sbar-sort').addEventListener('click', openSortDialog);
+    shadow.querySelector('#sbar-manage').addEventListener('click', toggleFab);
     shadow.querySelector('#sbar-settings').addEventListener('click', function () {
       openSettings();
     });
-    shadow.querySelector('#ghst-fab').addEventListener('click', openManager);
+    shadow.querySelector('#ghst-fab').addEventListener('click', function () {
+      if (ui.lastPanel === 'settings') openSettings(); else openManager();
+    });
     shadow.querySelector('#ghst-tagbtn').addEventListener('click', function () {
       var r = this.getAttribute('data-repo');
       if (r) openEditor(r);
@@ -366,21 +372,7 @@
     sbarTree.addEventListener('click', function (e) {
       var row = e.target.closest('.tg-row');
       if (!row) return;
-      var i = row.getAttribute('data-i');
-      var kids = sbarTree.querySelector('.kids[data-i="' + i + '"]');
-      if (!kids) return;
-      if (!kids.getAttribute('data-built')) {
-        var tag = row.getAttribute('data-tag');
-        var list = (groupsMap()[tag] || []).slice().sort();
-        kids.innerHTML = list.length
-          ? list.map(function (r) {
-              return '<a class="repo" href="https://github.com/' + esc(r) + '" target="_blank" rel="noopener" title="' + esc(r) + '">' + esc(r) + '</a>';
-            }).join('')
-          : '<div class="empty">（空）</div>';
-        kids.setAttribute('data-built', '1');
-      }
-      var on = kids.classList.toggle('open');
-      row.classList.toggle('opened', on);
+      toggleExpanded(row.getAttribute('data-tag'));
     });
 
     return shadow;
@@ -409,6 +401,32 @@
     return g;
   }
 
+  function sortedTags() {
+    var list = state.tags.slice();
+    if (ui.sortMode === 'alpha') {
+      list.sort(function (a, b) { return a.localeCompare(b, 'zh'); });
+    }
+    if (ui.sortRev) list.reverse();
+    return list;
+  }
+
+  function kidsHtml(tag) {
+    var list = (groupsMap()[tag] || []).slice().sort();
+    return list.length
+      ? list.map(function (r) {
+          return '<a class="repo" href="https://github.com/' + esc(r) + '" target="_blank" rel="noopener" title="' + esc(r) + '">' + esc(r) + '</a>';
+        }).join('')
+      : '<div class="empty">（空）</div>';
+  }
+
+  function toggleExpanded(tag) {
+    if (tag === null || tag === undefined) return;
+    var i = ui.expanded.indexOf(tag);
+    if (i === -1) ui.expanded.push(tag); else ui.expanded.splice(i, 1);
+    saveUi();
+    renderSidebar();
+  }
+
   function renderSidebar() {
     if (!shadow) return;
     var tree = shadow.querySelector('#sbar-tree');
@@ -418,12 +436,59 @@
       return;
     }
     var g = groupsMap();
-    tree.innerHTML = state.tags.map(function (t, i) {
+    tree.innerHTML = sortedTags().map(function (t, i) {
       var n = (g[t] || []).length;
-      return '<div class="tg-row" data-i="' + i + '" data-tag="' + esc(t) + '">' +
-        '<span class="arw">▸</span><span>' + esc(t) + '</span><span class="cnt">' + n + '</span></div>' +
-        '<div class="kids" data-i="' + i + '"></div>';
+      var op = ui.expanded.indexOf(t) !== -1;
+      var row = '<div class="tg-row' + (op ? ' opened' : '') + '" data-i="' + i + '" data-tag="' + esc(t) + '">' +
+        '<span class="arw">▸</span><span>' + esc(t) + '</span><span class="cnt">' + n + '</span></div>';
+      var kids = op
+        ? '<div class="kids open" data-built="1" data-i="' + i + '">' + kidsHtml(t) + '</div>'
+        : '<div class="kids" data-i="' + i + '"></div>';
+      return row + kids;
     }).join('');
+  }
+
+  // ---------- 排序弹窗 ----------
+  function openSortDialog() {
+    var s = getShadow();
+    var panel = s.querySelector('.panel');
+
+    function render() {
+      panel.innerHTML =
+        '<div class="hd"><span>⇅ 标签排序</span><button id="sort-close">关闭</button></div>' +
+        '<div class="bd">' +
+          '<div class="chips" id="sortmode">' +
+            '<span class="chip' + (ui.sortMode === 'default' ? ' on' : '') + '" data-m="default">默认顺序（新建先后）</span>' +
+            '<span class="chip' + (ui.sortMode === 'alpha' ? ' on' : '') + '" data-m="alpha">字母排序</span>' +
+          '</div>' +
+          '<label class="tog"><input type="checkbox" id="sortrev"' + (ui.sortRev ? ' checked' : '') + '><span>反转顺序</span></label>' +
+          '<div class="muted">只影响左侧栏的显示顺序；标签本身和「⚙ 设置 → 标签管理」中的顺序不变。</div>' +
+        '</div>';
+      s.querySelector('#modal-mask').style.display = 'flex';
+      panel.querySelector('#sort-close').addEventListener('click', closeModal);
+      panel.querySelector('#sortmode').addEventListener('click', function (e) {
+        var c = e.target.closest('.chip');
+        if (!c) return;
+        ui.sortMode = c.getAttribute('data-m') === 'alpha' ? 'alpha' : 'default';
+        saveUi();
+        renderSidebar();
+        render();
+      });
+      panel.querySelector('#sortrev').addEventListener('change', function (e) {
+        ui.sortRev = !!e.target.checked;
+        saveUi();
+        renderSidebar();
+      });
+    }
+    render();
+  }
+
+  // ---------- 管理按钮 = 右下角悬浮按钮开关 ----------
+  function toggleFab() {
+    ui.fab = !ui.fab;
+    saveUi();
+    applyUi();
+    toast(ui.fab ? '已显示右下角「🏷 星标分类」按钮' : '已隐藏右下角「🏷 星标分类」按钮');
   }
 
   function closeModal() {
@@ -536,6 +601,9 @@
       var k = arr.indexOf(oldTag);
       if (k !== -1) arr[k] = v;
     });
+    var ei = ui.expanded.indexOf(oldTag);
+    if (ei !== -1) ui.expanded[ei] = v;
+    saveUi();
     save();
   }
 
@@ -550,6 +618,9 @@
       if (k !== -1) arr.splice(k, 1);
       if (!arr.length) delete state.map[r];
     });
+    var ei = ui.expanded.indexOf(t);
+    if (ei !== -1) ui.expanded.splice(ei, 1);
+    saveUi();
     save();
   }
 
@@ -557,15 +628,15 @@
   function openSettings() {
     var s = getShadow();
     var panel = s.querySelector('.panel');
+    ui.lastPanel = 'settings';
+    saveUi();
 
     function render() {
       panel.innerHTML =
         '<div class="hd"><span>⚙ 设置</span><button id="close">关闭</button></div>' +
         '<div class="bd">' +
 
-          '<div class="sec-title">显示</div>' +
-          '<label class="tog"><input type="checkbox" id="set-fab"' + (ui.fab ? ' checked' : '') + '><span>显示右下角「🏷 星标分类」悬浮按钮</span></label>' +
-          '<div class="muted">关闭后右下角按钮隐藏；随时点左侧栏的「🏷 管理」也能打开面板。</div>' +
+          '<div class="muted">右下角「🏷 星标分类」按钮的显示/隐藏，用侧栏底部「🏷 管理」开关控制。</div>' +
 
           '<div class="sec-title">备份</div>' +
           '<div class="row" style="flex-wrap:wrap"><button id="exp">导出 JSON</button><button id="imp">导入 JSON</button></div>' +
@@ -605,13 +676,10 @@
         saveCfg();
       }
 
-      panel.querySelector('#close').addEventListener('click', closeModal);
-
-      panel.querySelector('#set-fab').addEventListener('change', function (e) {
-        ui.fab = !!e.target.checked;
+      panel.querySelector('#close').addEventListener('click', function () {
+        ui.lastPanel = 'manager';
         saveUi();
-        applyUi();
-        toast(ui.fab ? '已显示右下角按钮' : '已隐藏右下角按钮');
+        closeModal();
       });
 
       panel.querySelector('#exp').addEventListener('click', function () {
@@ -686,6 +754,8 @@
   function openManager() {
     var s = getShadow();
     var panel = s.querySelector('.panel');
+    ui.lastPanel = 'manager';
+    saveUi();
     var activeTag = '';
     var query = '';
 
@@ -800,6 +870,11 @@
     if (!shadow) return;
     var fab = shadow.querySelector('#ghst-fab');
     if (fab) fab.style.display = ui.fab ? '' : 'none';
+    var mb = shadow.querySelector('#sbar-manage');
+    if (mb) {
+      mb.classList.toggle('on', ui.fab);
+      mb.textContent = ui.fab ? '🏷 管理：开' : '🏷 管理：关';
+    }
   }
 
   function tick() {
