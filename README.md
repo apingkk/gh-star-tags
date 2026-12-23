@@ -186,7 +186,7 @@
   - 非 MacCMS 站点：取 `<video>.currentSrc` 直链或用抓到的媒体地址（媒体地址列表里每条都有「内置播放」）。
   - m3u8 用 hls.js 播放（从 3 个 CDN 懒加载：npmmirror → jsdelivr → unpkg，失败自动切换），不支持时退回浏览器原生 HLS。
 - **播放进度记忆**：按「站点 + 剧集 id + 线路 + 集数」记录每集看到的位置，下次打开自动续播（片尾 3 秒内不记，30 天过期，播完自动清除）。
-- **选集**：自动解析当前页面同一部剧的所有分集链接（适配 `.pbs-vod-player__eps-list`、`.stui-play__list`、`.stui-content__playlist`、`.play-content .play-item`、`ul.playlist`、`.playlist` 等，通用回退到 `a[href*="/vod/play/"]`、`a[href*="/play/"]`），按 URL 抽取（剧集 id / 线路 sid / 集 nid）匹配同一线路并排除推荐位的别的剧 —— 支持 `/vod/play/id/259/sid/1/nid/1.html`、`/play/10161-1-1.html`、`?id=&sid=&nid=` 等格式；严格匹配为空时退化为「选集容器内同剧链接」。以宫格列在面板和播放器里；点了直接 `fetch` 目标页解析 `player_aaaa` 换流，不刷新整页，成功后 `history.replaceState` 同步地址栏（失败自动退化为普通跳转）。播完自动下一集。
+- **选集**：不依赖固定容器 class —— 先扫 40 多个常见主题选集容器（`.pbs-vod-player__eps-list`、`.stui-play__list`、`.play-content .play-item`、`ul.playlist`、`[class*="episode"]`、`[class*="playlist"]`、`[class*="ji-list"]` …），容器没命中就直接整页扫 `a[href]`，按 URL 里的剧集 id / 线路 sid 归到同一部剧；当前 URL 没有 id 时取全页出现最多的 id 作为目标，导航 / 页脚 / 脚本自身 UI 里的链接会被排除。支持 `/vod/play/id/259/sid/1/nid/1.html`、`/play/10161-1-1.html`、`/vodplay/…`、`?id=&sid=&nid=` 等格式。以宫格列在面板和播放器里；点了直接 `fetch` 目标页解析 `player_aaaa` 换流，不刷新整页，成功后 `history.replaceState` 同步地址栏（失败自动退化为普通跳转）。播完自动下一集。
 - **叠加控制条（可选，默认关闭）**：给不开接管模式的站点用，贴着你正在看的 `<video>` 底边：左侧 ▶ + 当前时间，中间进度条 + 总时长，右侧倍速、⛶ 全屏、⋯ 更多。开启后才隐藏原生控件；默认关闭以免与站点自己的控件重叠。
   - 点画面任意处切换控制条显示 / 隐藏；播放 3.2 秒后自动淡出，暂停时保持常显；拖动进度时不会误隐藏。
   - 控件条坐标做了 iframe 穿透换算（`frameElement` 累加偏移），播放器在 iframe 里也不会错位。
