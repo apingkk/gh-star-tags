@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GitHub 星标分类（标签管理）
 // @namespace    https://eta.local/gh-star-tags
-// @version      2.6.1
+// @version      2.6.2
 // @description  给 GitHub 星标仓库打标签分类；左侧垂直标签树（内联排序/反转、展开记忆）、常用入口（星标/复刻/我的仓库/开发者设置）、深浅色自适应、坚果云 WebDAV 同步｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        https://github.com/*
@@ -11,6 +11,9 @@
 // @connect      dav.jianguoyun.com
 // @connect      jianguoyun.com
 // @run-at       document-idle
+// @license      MIT
+// @homepageURL  https://github.com/Apingkk/gh-star-tags
+// @supportURL   https://github.com/Apingkk/gh-star-tags/issues
 // ==/UserScript==
 
 (function () {
