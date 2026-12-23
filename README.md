@@ -20,6 +20,7 @@
 
 ### 功能
 
+- **常用入口**：侧栏顶部四个链接——⭐ 星标仓库（`/stars`）、⑂ 复刻仓库（`/forks`）、📁 我的仓库（`/<你的登录名>?tab=repositories`，登录名取自页面 `meta[name=user-login]`，读不到时回退 `/dashboard`）、🛠 开发者设置（`/settings/developers`）。
 - **左侧垂直标签树**：屏幕左缘有个 `🏷` 小按钮，点一下从左侧滑出侧栏；列出所有标签，点标签展开该分类下的仓库列表，再点收起；点仓库在新标签页打开。侧栏底部有 `🏷 管理` 和 `⚙ 设置` 两个入口。
 - **排序（侧栏内联，置顶）**：侧栏右上角 `⇅` 点一下，在侧栏标签列表**上方内联展开**排序面板（不是弹窗）：排序方式（默认顺序 / 字母排序）+ 反转顺序；再点 `⇅` 收起。面板开关状态、排序方式、反转都记忆。
 - **展开状态记忆**：展开的标签会被记住，页内跳转或刷新后依然展开，除非手动折叠。
@@ -118,6 +119,7 @@
 
 每次升级都会发布到 [Releases](https://github.com/Apingkk/gh-star-tags/releases) 页面，带更新说明和可下载的 `.user.js` 附件：
 
+- [gh-star-tags v2.6.0](https://github.com/Apingkk/gh-star-tags/releases/tag/gh-star-tags-v2.6.0) — 侧栏顶部新增常用入口：星标仓库 / 复刻仓库 / 我的仓库 / 开发者设置
 - [gh-star-tags v2.5.0](https://github.com/Apingkk/gh-star-tags/releases/tag/gh-star-tags-v2.5.0) — 排序改为侧栏内联展开面板（置顶），不再是弹窗
 - [gh-star-tags v2.4.0](https://github.com/Apingkk/gh-star-tags/releases/tag/gh-star-tags-v2.4.0) — 侧栏排序菜单（默认/字母 + 反转）、展开状态记忆、管理按钮改为浮窗开关并记忆上次面板
 - [gh-star-tags v2.3.0](https://github.com/Apingkk/gh-star-tags/releases/tag/gh-star-tags-v2.3.0) — 侧栏设置入口、右下角按钮开关、标签排序/改名/删除、深浅色自适应
