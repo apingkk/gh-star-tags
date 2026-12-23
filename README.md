@@ -11,7 +11,7 @@
 | **GitHub 星标分类（标签管理）** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/gh-star-tags.user.js) | 给 GitHub 星标仓库打标签，支持坚果云 WebDAV 同步 |
 | **必应：点结果直达网页** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/bing-skip-app-dialog.user.js) | 跳过「继续…/打开必应应用」弹窗，点搜索结果直接进网页 |
 | **网页剪贴板写入拦截** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/clip-guard.user.js) | 拦掉网页往系统剪贴板静默塞推广口令，黑白名单可切换、可导入导出 |
-| **H5 视频工具箱（手机版）** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/h5-video-tools-mobile.user.js) | 手机触屏向：内置播放器（hls.js）+ 选集 + 悬浮球 / 控制条 / 手势，网页全屏自动横屏、倍速记忆、截图、画中画、缩放裁剪、媒体地址提取与下载 |
+| **H5 视频工具箱（手机版）** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/h5-video-tools-mobile.user.js) | 手机触屏向：播放器内控制条取代原生控件 + 内置播放器（hls.js）+ 选集 + 手势，网页全屏自动横屏、倍速与进度记忆、截图、画中画、缩放裁剪、媒体地址提取与下载 |
 
 > 点击「📥 点击安装」会打开脚本源码文件；如果装了 Violentmonkey / Tampermonkey，页面会直接弹出安装确认。
 > 没装的话先装脚本管理器：[Violentmonkey](https://violentmonkey.github.io/) · [Tampermonkey](https://www.tampermonkey.net/)
@@ -170,8 +170,10 @@
   - m3u8 用 hls.js 播放（从 3 个 CDN 懒加载：npmmirror → jsdelivr → unpkg，失败自动切换），不支持时退回浏览器原生 HLS。
 - **播放进度记忆**：按「站点 + 剧集 id + 线路 + 集数」记录每集看到的位置，下次打开自动续播（片尾 3 秒内不记，30 天过期，播完自动清除）。
 - **选集**：自动解析当前页面同一部剧的所有分集链接（适配 MacCMS `.pbs-vod-player__eps-list`、`.stui-content__playlist`、`ul.playlist`、`.playlist` 等，通用回退到 `a[href*="/vod/play/"]`，并用 `id=` 过滤掉推荐位的别的剧），以宫格列在面板和播放器里；点了直接 `fetch` 目标页解析 `player_aaaa` 换流，不刷新整页，成功后 `history.replaceState` 同步地址栏（失败自动退化为普通跳转）。播完自动下一集。
-- **悬浮控制条**：贴在原生视频底边的小控制条（播放/暂停、进度、时间、±5s、倍速、全屏），让 B站 / YouTube / 抖音这类拿不到流的站点也有「我们自己的控件」。
-- **悬浮球**：可拖动、记住位置；点开是面板（内置播放器、播放/暂停、±5s、全屏、网页全屏、画中画、截图、下一集、倍速 ±0.1 并记忆、缩放 / 重置 / 裁剪填充、选集、媒体地址、站点设置）。
+- **播放器内控制条（取代原生控件）**：贴着你正在看的那个 `<video>` 的底边，左侧 ▶ 播放/暂停 + 当前时间，中间进度条 + 总时长，右侧倍速、⛶ 全屏、⋯ 更多。通用站点（影视站 / MacCMS / 内嵌 iframe 播放器）和抖音会隐藏原生控件，只留我们的；B站 / YouTube 保留它们原有的控件条，我们的条贴在它们上方。
+  - 点画面任意处切换控制条显示 / 隐藏；播放 3.2 秒后自动淡出，暂停时保持常显；拖动进度时不会误隐藏。
+  - 控件条坐标做了 iframe 穿透换算（`frameElement` 累加偏移），播放器在 iframe 里也不会错位。
+- **悬浮球（默认关闭）**：可拖动、记住位置；在面板里或菜单里打开，点开是面板（内置播放器、播放/暂停、±5s、全屏、网页全屏、画中画、截图、下一集、倍速 ±0.1 并记忆、缩放 / 重置 / 裁剪填充、选集、媒体地址、站点设置）。悬浮球按钮做了事件拦截，点它不会再穿透触发站点自己的按钮（抖音画中画按钮）。
 - **双击手势**：双击视频左 1/3 快退 5s、中间切网页全屏、右 1/3 快进 5s（YouTube、抖音不拦截，交给原生双击）。
 - **双指捏合**：1–4 倍缩放 + 平移，横屏旋转后手势方向自动换算。
 - **网页全屏自动横屏**：竖屏进入网页全屏时用 CSS 把播放舞台旋转 90° 呈横屏，物理转到横屏后自动回正；并尝试 `screen.orientation.lock('landscape')`。
