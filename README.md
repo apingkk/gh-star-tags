@@ -4,7 +4,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-五个针对手机浏览器的 Violentmonkey / Tampermonkey 脚本：
+四个针对手机浏览器的 Violentmonkey / Tampermonkey 脚本：
 
 | 脚本 | 安装 | 作用 |
 | --- | :---: | --- |
@@ -12,7 +12,6 @@
 | **必应：点结果直达网页** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/bing-skip-app-dialog.user.js) | 跳过「继续…/打开必应应用」弹窗，点搜索结果直接进网页 |
 | **网页剪贴板写入拦截** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/clip-guard.user.js) | 拦掉网页往系统剪贴板静默塞推广口令，黑白名单可切换、可导入导出 |
 | **H5 视频工具箱（手机版）** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/h5-video-tools-mobile.user.js) | 手机触屏向：内置播放器（hls.js）+ 选集 + 悬浮球 / 控制条 / 手势，网页全屏自动横屏、倍速记忆、截图、画中画、缩放裁剪、媒体地址提取与下载 |
-| **HTML5 视频播放工具（自用修复版）** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/html5-video-player-fork.user.js) | 桌面 / 外接键盘向：xinggsf 原版 v2.0.2（MIT）的修复副本，修了 8 处 bug，功能全保留 |
 
 > 点击「📥 点击安装」会打开脚本源码文件；如果装了 Violentmonkey / Tampermonkey，页面会直接弹出安装确认。
 > 没装的话先装脚本管理器：[Violentmonkey](https://violentmonkey.github.io/) · [Tampermonkey](https://www.tampermonkey.net/)
@@ -203,43 +202,6 @@
 
 ---
 
-## 五、HTML5 视频播放工具（自用修复版）
-
-xinggsf 的 [HTML5视频播放工具](https://greasyfork.org/zh-CN/scripts/30545) v2.0.2（MIT）的本地修复副本。`@name` / `@namespace` 已改、并去掉了 `@downloadURL` / `@updateURL`，不会和 Greasy Fork 原版互相覆盖。原版功能（视频截图、画中画、缓存视频、万能网页全屏、全套键盘快捷键、30+ 站点适配表）全部保留。
-
-### 与手机版的分工
-
-| | 本修复版（原版血统） | H5 视频工具箱（手机版） |
-| --- | --- | --- |
-| 交互 | 键盘快捷键（方向键 / 空格 / 回车 / P / I / M / N …） | 悬浮球 + 双击 + 双指捏合 |
-| 匹配 | 桌面域名（`www.bilibili.com`、`www.youtube.com` …）+ `*/play*` | 所有域名，按站点开关决定是否注入 |
-| 适合 | 桌面浏览器 / 平板外接键盘 | 手机浏览器（Edge / Chrome 手机版） |
-| 依赖 | Vue 2 + jQuery（jsdelivr） | 无 |
-
-> 两个都装在手机上时，同一页面可能都被注入。建议手机只装「H5 视频工具箱（手机版）」，修复版留给桌面 / 键盘场景。
-
-### 相对 v2.0.2 的修改与优化
-
-- **多视频页事件泄漏**：`onIntersection` 里每次滑到新视频都会再注册一个 `bus.$on('switchFP')`，且 `sleep(200)` 没 `await`。改为在 `bindEvent` 里只注册一次并正确 `await`。
-- **二次 `bindEvent` 必崩**：`rawProps` 取描述符用 `HTMLMediaElement.prototype`、写回却用了 `HTMLVideoElement.prototype`，还原无效且在 `bindEvent` 二次调用时 `for...of undefined` 抛错。已改为写回 `HTMLMediaElement.prototype` 并加空保护。
-- **路由原型链误判**：`router[u]` 判断未用 `hasOwnProperty`，域名专名撞上 `constructor` / `toString` / `valueOf` 时会误命中原型函数并跳过 `app.init()`。已全部换成 `hasOwnProperty`。
-- **缓存视频全局覆写 `play`**：原本把 `HTMLMediaElement.prototype.play` 改成永不 resolve 的 Promise，会让页面里所有 `await video.play()` 永久挂起。已改为只拦截当前视频实例，结束即恢复。
-- **画中画缺 API 判断**：浏览器没有 `requestPictureInPicture` 时直接 TypeError。已加存在性检查并提示。
-- **截图 blob 为 null**：跨域污染时 `canvas.toBlob` 回调拿到 null，`URL.createObjectURL(null)` 抛错。已加判断提示。
-- **`goNextMV` 无匹配崩溃**：网址结尾没有数字时 `m[1]` 访问 null。已加 `if (!m) return`。
-- **斗鱼空节点**：`.u-specialStateInput` 不存在时 `q(...).checked` 抛错。已判空。
-
-### 安装
-
-- 点这里安装 → **[📥 安装 HTML5 视频播放工具（自用修复版）](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/html5-video-player-fork.user.js)**
-
-### 说明
-
-- MIT 许可，原作者 xinggsf；脚本头部注释保留了原链接与改动清单。
-- 上游新版不会覆盖本地（已去掉 updateURL）；想跟进可对照 Greasy Fork 上的 diff。
-
----
-
 ## 更新说明
 
 每个版本的改动都记录在 [Releases](https://github.com/Apingkk/gh-star-tags/releases) 页面（含更新日志与可下载的 `.user.js` 附件），本 README 只描述当前功能，不再逐条罗列更新。
@@ -251,7 +213,6 @@ gh-star-tags.user.js              GitHub 星标分类（标签管理）
 bing-skip-app-dialog.user.js      必应：点结果直达网页
 clip-guard.user.js                网页剪贴板写入拦截
 h5-video-tools-mobile.user.js     H5 视频工具箱（手机版）
-html5-video-player-fork.user.js   HTML5 视频播放工具（自用修复版）
 README.md
 LICENSE
 ```
