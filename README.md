@@ -4,12 +4,13 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-两个针对手机浏览器的 Violentmonkey / Tampermonkey 脚本：
+三个针对手机浏览器的 Violentmonkey / Tampermonkey 脚本：
 
 | 脚本 | 安装 | 作用 |
 | --- | :---: | --- |
 | **GitHub 星标分类（标签管理）** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/gh-star-tags.user.js) | 给 GitHub 星标仓库打标签，支持坚果云 WebDAV 同步 |
 | **必应：点结果直达网页** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/bing-skip-app-dialog.user.js) | 跳过「继续…/打开必应应用」弹窗，点搜索结果直接进网页 |
+| **网页剪贴板写入拦截** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/clip-guard.user.js) | 拦掉网页往系统剪贴板静默塞推广口令，黑白名单可切换、可导入导出 |
 
 > 点击「📥 点击安装」会打开脚本源码文件；如果装了 Violentmonkey / Tampermonkey，页面会直接弹出安装确认。
 > 没装的话先装脚本管理器：[Violentmonkey](https://violentmonkey.github.io/) · [Tampermonkey](https://www.tampermonkey.net/)
@@ -105,6 +106,57 @@
 
 ---
 
+## 三、网页剪贴板写入拦截
+
+### 功能
+
+拦掉百度、哔哩哔哩、知乎、网盘等站点在页面加载或点击时，静默往系统剪贴板写入推广口令 / 分享文案的行为。
+
+- 在 `document-start` 阶段接管 `navigator.clipboard.writeText` / `write`、`document.execCommand('copy' | 'cut')`，并在捕获阶段拦截 `copy` 事件（含隐藏 textarea 选区、合成事件）
+- **黑名单模式**（默认）：名单内严格拦截；名单外只拦「没有用户手势」的自动写入
+- **白名单模式**：名单内完全放行；名单外严格拦截
+- 严格拦截下，手动选词复制照常放行；站内「复制链接」之类的脚本按钮会一起被拦
+- **内置默认名单**：百度、神马、搜狗、360 搜索、B 站 / b23.tv、微博、知乎、小红书、豆瓣、头条、抖音、快手、淘宝天猫、京东、拼多多、123 云盘、夸克网盘、阿里云盘、蓝奏云系列，只写主域，子域自动匹配
+
+### 安装
+
+- 点这里安装 → **[📥 安装 剪贴板拦截脚本](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/clip-guard.user.js)**
+- 浏览器用 Edge / Chrome 时，把脚本管理器的注入模式设成 **Instant（即时）**，否则首屏脚本会先跑、拦不住
+
+### 使用
+
+在脚本管理器的扩展面板里点本脚本的菜单，有六项：
+
+| 菜单 | 作用 |
+| --- | --- |
+| 切换黑名单 / 白名单模式 | 在「名单内拦」和「名单内放行」之间切换 |
+| 添加站点到名单… | 批量输入域名（空格 / 逗号 / 换行分隔），自动归一化 `www.`、协议、路径 |
+| 移除名单中的站点… | 弹出当前名单并批量删除 |
+| 导出名单（下载 JSON） | 生成 `clip-guard-sites-YYYY-MM-DD.json` 并触发浏览器下载 |
+| 导入名单（选择本地文件） | 选本地 JSON 覆盖当前名单，可同时套用文件里的模式 |
+| 恢复内置默认名单 | 回到 35 项默认名单 + 黑名单模式 |
+
+名单改动后需刷新页面生效。名单文件格式：
+
+```json
+{
+  "format": "clip-guard-sites",
+  "version": 1,
+  "mode": "blacklist",
+  "sites": ["baidu.com", "bilibili.com"]
+}
+```
+
+也兼容纯数组 `["a.com", "b.com"]`。
+
+### 说明与限制
+
+- 拦截发生在页面层：App 内嵌 WebView、或跳转 App 时由 App 自己写剪贴板的情况管不到，那得靠系统的剪贴板访问提醒
+- 页面在脚本注入之前就缓存了原函数引用的话会漏掉（概率低）
+- 需要脚本管理器支持 `GM_getValue` / `GM_setValue` 与脚本菜单（Tampermonkey、Violentmonkey 均可）
+
+---
+
 ## 更新说明
 
 每个版本的改动都记录在 [Releases](https://github.com/Apingkk/gh-star-tags/releases) 页面（含更新日志与可下载的 `.user.js` 附件），本 README 只描述当前功能，不再逐条罗列更新。
@@ -114,6 +166,7 @@
 ```
 gh-star-tags.user.js           GitHub 星标分类（标签管理）
 bing-skip-app-dialog.user.js   必应：点结果直达网页
+clip-guard.user.js             网页剪贴板写入拦截
 README.md
 LICENSE
 ```
