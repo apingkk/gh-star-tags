@@ -104,6 +104,13 @@
 
 ---
 
+## 更新日志 / 版本发布
+
+每次升级都会发布到 [Releases](https://github.com/Apingkk/gh-star-tags/releases) 页面，带更新说明和可下载的 `.user.js` 附件：
+
+- [gh-star-tags v2.2.0](https://github.com/Apingkk/gh-star-tags/releases/tag/gh-star-tags-v2.2.0) — 左侧垂直标签树、懒加载、去轮询
+- [bing-skip-app-dialog v1.0.0](https://github.com/Apingkk/gh-star-tags/releases/tag/bing-skip-app-dialog-v1.0.0) — 必应点结果直达网页
+
 ## 目录
 
 ```
