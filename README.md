@@ -11,7 +11,7 @@
 | **GitHub 星标分类（标签管理）** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/gh-star-tags.user.js) | 给 GitHub 星标仓库打标签，支持坚果云 WebDAV 同步 |
 | **必应：点结果直达网页** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/bing-skip-app-dialog.user.js) | 跳过「继续…/打开必应应用」弹窗，点搜索结果直接进网页 |
 | **网页剪贴板写入拦截** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/clip-guard.user.js) | 拦掉网页往系统剪贴板静默塞推广口令，黑白名单可切换、可导入导出 |
-| **H5 视频工具箱（手机版）** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/h5-video-tools-mobile.user.js) | 手机触屏向：悬浮球 + 双击手势，网页全屏自动横屏、倍速记忆、截图、画中画、缩放裁剪、媒体地址提取与下载 |
+| **H5 视频工具箱（手机版）** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/h5-video-tools-mobile.user.js) | 手机触屏向：内置播放器（hls.js）+ 选集 + 悬浮球 / 控制条 / 手势，网页全屏自动横屏、倍速记忆、截图、画中画、缩放裁剪、媒体地址提取与下载 |
 | **HTML5 视频播放工具（自用修复版）** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/html5-video-player-fork.user.js) | 桌面 / 外接键盘向：xinggsf 原版 v2.0.2（MIT）的修复副本，修了 8 处 bug，功能全保留 |
 
 > 点击「📥 点击安装」会打开脚本源码文件；如果装了 Violentmonkey / Tampermonkey，页面会直接弹出安装确认。
@@ -163,28 +163,43 @@
 
 ### 功能
 
-面向手机触屏、完全不依赖键盘的视频增强。默认在 B站、YouTube、抖音、爱奇艺、优酷、芒果TV、腾讯视频、微博、AcFun、西瓜视频、头条、咪咕视频、虎牙、斗鱼、Twitch、TED、Vimeo 等站点启用；其它站点可在面板或菜单里加入启用列表。
+面向手机触屏、完全不依赖键盘的视频增强，带**自己的内置播放器**。默认在 B站、YouTube、抖音、爱奇艺、优酷、芒果TV、腾讯视频、微博、AcFun、西瓜视频、头条、咪咕视频、虎牙、斗鱼、Twitch、TED、Vimeo 等站点启用；其它站点（如各种 MacCMS 影视站）可在面板或菜单里一键加入启用列表。
 
-- **悬浮球**：可上下左右拖动并记住位置，点一下弹出底部面板 —— 播放/暂停、±5 秒、倍速 ±0.1 并记住、截图、画中画、下一集、缩放 / 重置缩放、裁剪填充、媒体地址、站点设置。
-- **双击手势**：双击视频左 1/3 快退 5 秒、中间切网页全屏、右 1/3 快进 5 秒。YouTube 页不拦截（交给原生双击）。
-- **双指捏合**：1–4 倍缩放 + 平移；横屏旋转后手势方向自动换算。
-- **网页全屏自动横屏**：竖屏进入网页全屏时用 CSS 把播放舞台旋转 90° 呈横屏，把手机物理转到横屏后自动取消旋转；同时尝试 `screen.orientation.lock('landscape')`。面板另有「⛶ 全屏」按钮走 `requestFullscreen` + 锁横屏，兼容性最好。
-- **裁剪填充**：网页全屏时 `object-fit: cover` 去掉黑边（面板里开关）。
-- **媒体地址**：`document-start` 拦截 `fetch` / `XMLHttpRequest.open`，Resource Timing 兜底；B站额外解析 `__playinfo__` 的 DASH 视频/音频轨与 durl。每条可复制 / 新窗口打开 / 下载（B站自动带 Referer）。
-- **站点开关**：内置默认白名单 + 自定义启用列表 / 排除列表；未启用站点只挂一个「在此站点启用」菜单，不做任何注入。
-- **零依赖**：不加载 Vue / jQuery / 任何外部脚本；UI 全在 Shadow DOM 里，样式与站点隔离。
+- **内置播放器（我们就是原生播放器）**：点面板「▶ 内置播放器」弹出全屏自建播放器（自带进度条、播放/暂停、±10s、倍速、全屏、旋转、画中画、选集），不再受站点播放器 UI 限制。
+  - 自动识别 MacCMS 站点的 `player_aaaa` / `player_data`（`url` 直链 m3u8/mp4、`url_next` 下一集、`vod_data.vod_name` 标题）。
+  - 非 MacCMS 站点：取 `<video>.currentSrc` 直链或用抓到的媒体地址（媒体地址列表里每条都有「内置播放」）。
+  - m3u8 用 hls.js 播放（从 3 个 CDN 懒加载：npmmirror → jsdelivr → unpkg，失败自动切换），不支持时退回浏览器原生 HLS。
+- **选集**：自动解析当前页面同一部剧的所有分集链接（适配 MacCMS `.pbs-vod-player__eps-list`、`.stui-content__playlist`、`ul.playlist`、`.playlist` 等，通用回退到 `a[href*="/vod/play/"]`，并用 `id=` 过滤掉推荐位的别的剧），以宫格列在面板和播放器里；点了直接 `fetch` 目标页解析 `player_aaaa` 换流，不刷新整页，成功后 `history.replaceState` 同步地址栏（失败自动退化为普通跳转）。播完自动下一集。
+- **悬浮控制条**：贴在原生视频底边的小控制条（播放/暂停、进度、时间、±5s、倍速、全屏），让 B站 / YouTube / 抖音这类拿不到流的站点也有「我们自己的控件」。
+- **悬浮球**：可拖动、记住位置；点开是面板（内置播放器、播放/暂停、±5s、全屏、网页全屏、画中画、截图、下一集、倍速 ±0.1 并记忆、缩放 / 重置 / 裁剪填充、选集、媒体地址、站点设置）。
+- **双击手势**：双击视频左 1/3 快退 5s、中间切网页全屏、右 1/3 快进 5s（YouTube、抖音不拦截，交给原生双击）。
+- **双指捏合**：1–4 倍缩放 + 平移，横屏旋转后手势方向自动换算。
+- **网页全屏自动横屏**：竖屏进入网页全屏时用 CSS 把播放舞台旋转 90° 呈横屏，物理转到横屏后自动回正；并尝试 `screen.orientation.lock('landscape')`。
+- **视频查找兼容 iframe / Shadow DOM**：会递归扫描同源 iframe 与开放的 shadowRoot（MacCMS 这种把播放器塞进 iframe 的站点也能识别）。
+- **媒体地址**：`document-start` 钩 `fetch` / `XMLHttpRequest.open`，Resource Timing 兜底，B站额外解析 `__playinfo__`；每条可复制 / 打开 / 内置播放 / 下载（B站自动带 Referer）。
+- **站点开关**：默认白名单 + 自定义启用 / 排除列表；未启用站点只注册一个「在此站点启用」菜单，之后立刻退出，零注入。
+- **零外链依赖**：Vue / jQuery 都不需要，UI 全在 Shadow DOM 里与站点样式隔离。
 
 ### 安装
 
 - 点这里安装 → **[📥 安装 H5 视频工具箱（手机版）](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/h5-video-tools-mobile.user.js)**
 
+### 相对 1.0.0 的修复与优化
+
+- 修复把播放器放在同源 iframe 里的站点（MacCMS 影视站）识别不到 `<video>` 的问题：新增同源 iframe + shadowRoot 递归扫描。
+- 修复进入系统全屏后悬浮球消失：`fullscreenchange` 时把 Shadow DOM 宿主节点迁入全屏元素，退出时迁回 `documentElement`。
+- 修复手机上明显卡顿：轮询改为 900ms（`document.hidden` 时跳过）、重扫描（shadow/iframe）降到每 4 次一次、UI 刷新独立 300ms 节流，侧边不再对整棵 DOM 每秒做 `getBoundingClientRect`。
+- 新增内置播放器（hls.js 按需加载 + 原生 HLS 回退）与选集解析 / 无刷新切集。
+- 新增贴视频底边的悬浮控制条（可关）。
+- 抖音 / YouTube 上不再劫持双击手势，避免和站点原生双击冲突。
+
 ### 已知限制
 
-- YouTube 是 MSE 流，拿不到直链，面板里只会显示未捕获；下 YouTube 用 yt-dlp。
-- 抓到的 `.m3u8` / `.mpd` 直接“下载”只能得到播放列表文本，不是视频文件；B站 DASH 是音视频分离两轨，下载完需自行合并（或用 yt-dlp / ffmpeg）。
-- 截图对 MSE 播放（B站 / YouTube）通常可用；跨域直链 mp4 且无 CORS 时 canvas 被污染会提示失败。
-- 双击手势会盖掉页面原生双击（YouTube 除外）。
-- 「网页全屏」的 CSS 旋转依赖 `position: fixed` 舞台，个别站点外壳结构变化时需要补 `STAGE_SEL`。
+- YouTube 是 MSE 流，拿不到直链，内置播放器只能用抓到的非 blob 地址；下 YouTube 用 yt-dlp。
+- `.m3u8` 通过「媒体地址 → 下载」只能拿到播放列表文本；B站 DASH 是音视频分离两轨，需自行合并。
+- 截图对 MSE 播放（B站 / YouTube）通常可用；跨域直链 mp4 无 CORS 时 canvas 会被污染并提示失败。
+- 内置播放器播放跨域 m3u8 依赖 hls.js；三个 CDN 全被墙时只能等原生 HLS（iPhone Safari 可以，安卓 Chrome 不行）。
+- 选集解析对 MacCMS 类站点开箱即用；B站 / YouTube 等多线路站点仍用站点自带的选集。
 
 ---
 
