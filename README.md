@@ -168,7 +168,7 @@
 
 未在白名单里的站点，脚本不再直接退出：挂上「在此站点启用」和「▶ 立即在此页启动 H5 视频工具箱」两个菜单后进入**轻量探测**（1.5 秒一次，页面隐藏时暂停），一旦发现页面存在播放器就自动启动工具箱 —— `<video>` 元素宽 ≥ 120 高 ≥ 60、常见播放器容器（DPlayer / ArtPlayer / video.js / xgplayer / plyr / jwplayer / shaka / MacCMS `.mac-player` 等），或 ID/class/src 带 `player`/`video`/`hls`/`dash` 的 16:9 iframe。自动启用后吐司提示「已自动启用 · 菜单/悬浮球可用」，不写盘（刷新后按同样规则自动判断）。
 
-> 注意：DRM（Widevine / PlayReady）保护的流媒体站点（如 myTV SUPER、Netflix）拿不到直链，不会走接管，只能用面板里的全屏、网页全屏、倍速、画中画等通用能力；截图、地址提取对这类站点无效。
+> DRM（Widevine / PlayReady）保护的流媒体（如 myTV SUPER、Netflix）**不破解 DRM**：脚本不碰许可服务器、不提取解密密钥。这类站点走「控件接管」——流仍是站点受保护的原流，只是控件和手势换成我们的；截图会失败（画布被污染）、地址提取拿不到可用直链。DASH 清单 `manifest.mpd` 内置播放器放不了（需要 dash.js 且多数带 DRM），不会自动打开。
 
 ### 直链自动播放（默认开启）
 
@@ -240,7 +240,7 @@
 - 选集解析对 MacCMS 类站点开箱即用；B站 / YouTube 等多线路站点仍用站点自带的选集。
 - 播放器手势仅在「接管播放器」与「内置播放器」内生效；普通站点（叠加控制条）只支持双击手势与捏合缩放。
 - 画中画、投屏、后台播放依赖浏览器能力，Chrome / Edge 手机版不支持时可忽略该按钮。
-- 接管模式依赖能拿到直链（`player_aaaa.url`）；B站 / YouTube / 抖音这类 MSE 流站点不走接管，保留各自原生播放器。
+- **控件接管（MSE/DRM 流）**：页面 `<video>` 的 `src` 是 `blob:`（MediaSource / DASH / Widevine）时拿不到直链、换不了源，脚本会把站点自己的 `<video>` 搬进我们的播放器容器、隐藏站点播放器 UI，用我们的进度条 / 播放暂停 / ±10s / 倍速 / 音量 / 画中画 / 全屏和手势来操作它（`.h5mt-taken` 只盖住原播放器容器，页面其余部分正常）。退出接管（⋮ → 退出接管）会把 `<video>` 放回原位并恢复站点 UI。站点换集重建 `<video>` 时会自动重新接管。
 - 部分 MacCMS 主题会把 `player_aaaa.url` 混淆（`encrypt=1/2`：base64、base64 后再 urlencode），脚本会自动解码；若遇到其它加密方式只能退回站点自带的 iframe 播放器。
 - 跨域 iframe 内部无法读取，拿不到直链时只能放弃接管（不会破坏页面）。
 - 站点若改版换了播放器容器的 class（当前优先 `#pbs-mac-player-host`、`.pbs-vod-player`、`.mac-player`），会自动回退到 `findStage(video)` 的父级几何匹配。
