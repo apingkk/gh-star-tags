@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         H5 视频工具箱（手机版）
 // @namespace    https://eta.local/h5-video-tools-mobile
-// @version      3.3.0
+// @version      3.4.0
 // @description  手机浏览器视频增强：接管站点播放器（MacCMS player_aaaa 直链 + hls.js）换成自带播放界面与选集、播放器手势（双击播放暂停 / 左右滑动调进度 / 上下滑动调亮度与音量 / 长按 2x / 双指缩放）、更多面板（下载 / 复制链接 / 画面比例 / 画中画）、倍速与进度记忆、媒体地址提取与下载；支持 iframe 与 Shadow DOM 里的视频；MSE/DRM 站点走控件接管；站点启用/排除可配置｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        *://*/*
@@ -1525,6 +1525,21 @@
     playerEl.style.height = Math.round(r.height) + 'px';
   }
 
+  function adoptCandidate() {
+    var list = lightVideos();
+    var best = null, bs = 0;
+    for (var i = 0; i < list.length; i++) {
+      var v = list[i];
+      if (!v || v.ownerDocument !== D) continue;
+      if (v.closest && v.closest('#h5mt-host')) continue;
+      var r; try { r = v.getBoundingClientRect(); } catch (e) { continue; }
+      if (r.width < 120 || r.height < 60) continue;
+      var sc = r.width * r.height;
+      if (sc > bs) { bs = sc; best = v; }
+    }
+    return best;
+  }
+
   /* ---- 控件接管（adopt）：站点 video 是 blob:/MSE 流（常带 DRM），拿不到直链，
         就把站点自己的 <video> 搬进我们的播放器容器，隐藏站点播放器 UI，用我们的控件和手势 ---- */
   var adopt = null, adoptKey = '';
@@ -1541,8 +1556,9 @@
   function startAdopt() {
     if (!ensureHost()) return;
     if (adopt || pl.open) return;
-    var v = video;
+    var v = adoptCandidate() || video;
     if (!v) return;
+    if (video !== v) video = v;
     var stage = null;
     try { stage = findSiteStage() || findStage(v); } catch (e) {}
     if (!stage || stage === D.body || stage === D.documentElement) return;
@@ -1599,12 +1615,15 @@
     closeMore();
     playerEl.style.visibility = '';
     setAspect(cfg.aspect || 'contain');
+    // 能解析到选集就解析，解析不到就只做 UI 接管
+    try { reloadPlaylist(); } catch (e) { pl.eps = []; pl.cur = -1; }
+    var curLabel = pl.cur >= 0 ? pl.eps[pl.cur].label : '';
+    var tName = (D.title || '播放中').replace(/\s*\|.*$/, '').replace(/\s+/g, ' ').trim();
+    if (curLabel && tName.indexOf(curLabel) >= 0) curLabel = '';
     var tEl = qs('.h5mt-pl-title', playerEl);
-    if (tEl) tEl.textContent = (D.title || '播放中').replace(/\s*\|.*$/, '') + ' · 控件接管';
+    if (tEl) tEl.textContent = (curLabel ? tName + ' · ' + curLabel : tName) + ' · 控件接管';
     var epsBox = qs('.h5mt-pl-eps', playerEl);
     if (epsBox) epsBox.hidden = true;
-    pl.eps = [];
-    pl.cur = -1;
     refreshEpsUi();
     if (reopenEl) reopenEl.hidden = true;
     anchorPlayer();
@@ -1613,7 +1632,7 @@
     if (!wasPaused) {
       try { if (v.paused) { var pr = v.play(); if (pr && pr.catch) pr.catch(function () {}); } } catch (e) {}
     }
-    toast('已接管控件（站点为 MSE/DRM 流，无法换源，只能换控件）');
+    toast(pl.eps.length ? '已接管控件（保留站点原视频源）' : '已接管控件（只换 UI）');
   }
 
   function stopAdopt() {
@@ -1631,6 +1650,9 @@
     plVideo = a.own || plVideo;
     if (a.own) a.own.style.display = '';
     take.adopt = false;
+    pl.eps = [];
+    pl.cur = -1;
+    try { refreshEpsUi(); } catch (e) {}
   }
 
   function startTakeover(pa, stage) {
@@ -1736,15 +1758,20 @@
   function tryAutoTakeover() {
     if (pl.open || take.active || take.dismissed) return;
     if (!cfg.takeover) return;
+    if (SITE !== 'generic') return;   // B站 / YouTube / 抖音：保留站点原生
+    // ① 优先「不换源、只换控件」：顶层文档里有能操作的 <video> ⇒ 控件接管
+    var cand = adoptCandidate();
+    if (cand) {
+      if (video !== cand) video = cand;
+      startAdopt();
+      return;
+    }
+    // ② 没有可接管的 video（播放器在 iframe 里 / 需要换源）：退到直链换源接管
     var pa = getPagePa();
     if (pa && pa.url) {
       var stage = findSiteStage();
-      if (!stage) return;
-      startTakeover(pa, stage);
-      return;
+      if (stage) startTakeover(pa, stage);
     }
-    // 没有 MacCMS 直链：页面是我们认得的 <video> 且是 MSE/DRM 流 ⇒ 控件接管
-    if (SITE === 'generic' && video && isMseVideo(video)) startAdopt();
   }
 
   function openPlayer(url, title, anchored) {
@@ -1832,6 +1859,11 @@
   function switchEpisode(i) {
     var ep = pl.eps[i];
     if (!ep) return;
+    if (adopt) {
+      toast('切换 ' + ep.label + '…');
+      location.href = ep.href;
+      return;
+    }
     pl.cur = i;
     pl.eps.forEach(function (e, k) { e.cur = (k === i); });
     refreshEpsUi();
