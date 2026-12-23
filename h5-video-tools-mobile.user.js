@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         H5 视频工具箱（手机版）
 // @namespace    https://eta.local/h5-video-tools-mobile
-// @version      2.2.1
+// @version      2.3.0
 // @description  手机浏览器视频增强：播放器内控制条取代原生控件（贴视频底部，左播放/进度/时间，右倍速/全屏/更多）、内置播放器（hls.js，自动识别 MacCMS 的 player_aaaa 与选集）、点击切换控件显隐、双击手势、网页全屏旋转、倍速与进度记忆、画中画、截图、缩放裁剪、媒体地址提取与下载；支持 iframe 与 Shadow DOM 里的视频；站点启用/排除可配置｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        *://*/*
@@ -38,32 +38,33 @@
     return s;
   }
   function loadCfg() {
-    var c = GM_getValue('h5mt_cfg_v2', null);
+    var c = GM_getValue('h5mt_cfg_v3', null);
     var migrated = false;
     if (!c || typeof c !== 'object') {
-      var old = GM_getValue('h5mt_cfg_v1', null);
+      var old = GM_getValue('h5mt_cfg_v2', null) || GM_getValue('h5mt_cfg_v1', null);
       c = (old && typeof old === 'object') ? old : null;
       migrated = true;
     }
     if (!c) c = {};
-    if (migrated) c.ball = false; // v2 默认改用播放器内控制条，不再默认显示悬浮球
+    if (migrated) { c.ball = false; c.skin = false; } // v3 默认接管站点播放器，不再叠加悬浮控件
     if (!Array.isArray(c.allow)) c.allow = [];
     if (!Array.isArray(c.deny)) c.deny = [];
     if (typeof c.rate !== 'number' || !isFinite(c.rate) || c.rate <= 0) c.rate = 1;
     if (typeof c.ball !== 'boolean') c.ball = false;
     if (typeof c.gesture !== 'boolean') c.gesture = true;
     if (typeof c.crop !== 'boolean') c.crop = false;
-    if (typeof c.skin !== 'boolean') c.skin = true;
+    if (typeof c.skin !== 'boolean') c.skin = false;
+    if (typeof c.takeover !== 'boolean') c.takeover = true;
     if (!c.ballPos || typeof c.ballPos.x !== 'number') c.ballPos = { x: -1, y: -1 };
     c.allow = c.allow.map(normDomain).filter(Boolean);
     c.deny = c.deny.map(normDomain).filter(Boolean);
     return c;
   }
   var cfg = loadCfg();
-  function saveCfg() { GM_setValue('h5mt_cfg_v2', cfg); }
+  function saveCfg() { GM_setValue('h5mt_cfg_v3', cfg); }
   (function initCfgOnce() {
     try {
-      if (!GM_getValue('h5mt_cfg_v2', null)) saveCfg();
+      if (!GM_getValue('h5mt_cfg_v3', null)) saveCfg();
     } catch (e) {}
   })();
 
@@ -497,6 +498,7 @@
   function nativeBarOffset() { return SITE === 'bilibili' ? 46 : SITE === 'youtube' ? 56 : 0; }
 
   function hideNativeControls() {
+    if (!cfg.skin) return;
     if (!replaceNativeOn() || !video) return;
     try { if (video.controls) video.controls = false; } catch (e) {}
     try {
@@ -616,6 +618,10 @@
 
   D.addEventListener('fullscreenchange', function () {
     var fe = D.fullscreenElement;
+    if (playerEl) {
+      if (fe === playerEl) playerEl.classList.add('h5mt-full');
+      else playerEl.classList.remove('h5mt-full');
+    }
     if (webFS && stage && fe === stage) {
       stageFsActive = true;
       if (host && host.parentNode !== stage) { try { stage.appendChild(host); } catch (e) {} }
@@ -797,9 +803,10 @@
     return h;
   }
   function refreshEpsUi() {
-    var a = qs('.h5mt-eps-panel');
+    if (!sh) return;
+    var a = sh.querySelector('.h5mt-eps-panel');
     if (a) a.innerHTML = epsListHtml();
-    var b = qs('.h5mt-pl-eps-list');
+    var b = sh.querySelector('.h5mt-pl-eps-list');
     if (b) b.innerHTML = epsListHtml();
   }
   function titleOf(pa, label) {
@@ -997,12 +1004,92 @@
     } catch (e) {}
   }
 
-  function openPlayer(url, title) {
+  /* ================== 接管站点播放器 ================== */
+
+  var take = { active: false, stage: null, dismissed: false };
+  var reopenEl = null;
+
+  function findSiteStage() {
+    var sels = ['#pbs-mac-player-host', '.pbs-vod-player__host', '.pbs-vod-player', '.mac-player'];
+    for (var i = 0; i < sels.length; i++) {
+      var e = null;
+      try { e = D.querySelector(sels[i]); } catch (err) {}
+      if (e && e.getBoundingClientRect().width > 80) return e;
+    }
+    if (video) {
+      var st = null;
+      try { st = findStage(video); } catch (err) {}
+      if (st && st !== D.body && st !== D.documentElement && st.getBoundingClientRect().width > 80) return st;
+    }
+    return null;
+  }
+
+  function anchorPlayer() {
+    if (!pl.open || !playerEl) return;
+    if (D.fullscreenElement === playerEl) return;
+    if (!take.active || !take.stage) return;
+    var r = take.stage.getBoundingClientRect();
+    if (r.width < 60 || r.height < 40) return;
+    playerEl.style.left = Math.max(0, Math.round(r.left)) + 'px';
+    playerEl.style.top = Math.max(0, Math.round(r.top)) + 'px';
+    playerEl.style.width = Math.round(r.width) + 'px';
+    playerEl.style.height = Math.round(r.height) + 'px';
+  }
+
+  function startTakeover(pa, stage) {
+    if (!ensureHost()) return;
+    pa = pa || macInfo();
+    if (!pa || !pa.url) return;
+    stage = stage || findSiteStage();
+    if (!stage) return;
+    take.active = true;
+    take.stage = stage;
+    stage.classList.add('h5mt-taken');
+    pl.pa = pa;
+    setEpisodes(collectEpisodes());
+    var curLabel = pl.cur >= 0 ? pl.eps[pl.cur].label : '';
+    openPlayer(pa.url, titleOf(pa, curLabel), true);
+    if (reopenEl) reopenEl.hidden = true;
+  }
+
+  function stopTakeover() {
+    take.active = false;
+    take.dismissed = true;
+    if (take.stage) { try { take.stage.classList.remove('h5mt-taken'); } catch (e) {} }
+    take.stage = null;
+    if (reopenEl) reopenEl.hidden = false;
+  }
+
+  function getPagePa() {
+    var pa = macInfo();
+    if (pa) return pa;
+    try {
+      var html = D.documentElement.innerHTML;
+      if (html.indexOf('player_aaaa') >= 0 || html.indexOf('player_data') >= 0) {
+        pa = parsePaFromHtml(html);
+      }
+    } catch (e) {}
+    return pa;
+  }
+
+  function tryAutoTakeover() {
+    if (pl.open || take.active || take.dismissed) return;
+    if (!cfg.takeover) return;
+    var pa = getPagePa();
+    if (!pa || !pa.url) return;
+    var stage = findSiteStage();
+    if (!stage) return;
+    startTakeover(pa, stage);
+  }
+
+  function openPlayer(url, title, anchored) {
     if (!ensureHost()) return;
     pl.open = true;
     pauseDeepVideos();
     playerEl.hidden = false;
     playerEl.classList.remove('h5mt-rot');
+    playerEl.classList.toggle('h5mt-anchored', !!anchored);
+    if (anchored) anchorPlayer();
     var tEl = qs('.h5mt-pl-title', playerEl);
     if (tEl) tEl.textContent = title || '';
     var epsBox = qs('.h5mt-pl-eps', playerEl);
@@ -1018,21 +1105,18 @@
     clearTimeout(uiTimer);
     destroyHls();
     if (plVideo) { try { plVideo.pause(); } catch (e) {} try { plVideo.removeAttribute('src'); plVideo.load(); } catch (e) {} }
-    if (playerEl) playerEl.hidden = true;
+    if (playerEl) {
+      playerEl.hidden = true;
+      playerEl.classList.remove('h5mt-anchored', 'h5mt-full');
+      playerEl.style.left = playerEl.style.top = playerEl.style.width = playerEl.style.height = '';
+    }
+    if (take.active) stopTakeover();
     exitWebFS();
     toast('已退出内置播放器');
   }
   function openBestPlayer() {
     if (!ensureHost()) return;
-    var pa = macInfo();
-    if (!pa) {
-      try {
-        var html = D.documentElement.innerHTML;
-        if (html.indexOf('player_aaaa') >= 0 || html.indexOf('player_data') >= 0) {
-          pa = parsePaFromHtml(html);
-        }
-      } catch (e) {}
-    }
+    var pa = getPagePa();
     if (pa && pa.url) {
       pl.pa = pa;
       setEpisodes(collectEpisodes());
@@ -1181,13 +1265,22 @@
     overflow: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
   .h5mt-pl-eps[hidden] { display: none; }
   .h5mt-pl-eps-hd { display: flex; justify-content: space-between; align-items: center; color: #fff;
-    font: 600 14px system-ui, sans-serif; }
+    font: 600 14px system-ui, sans-serif; flex: 0 0 auto; }
+  .h5mt-pl-eps-hd button { flex: 0 0 auto !important; min-width: 42px; min-height: 32px !important;
+    height: 32px; padding: 0 10px !important; }
+  .h5mt-pl.h5mt-anchored { inset: auto; }
+  .h5mt-pl.h5mt-full { left: 0 !important; top: 0 !important; width: 100% !important; height: 100% !important; }
+  .h5mt-pill { position: fixed; right: 10px; bottom: 150px; width: 44px; height: 44px; border-radius: 50%;
+    background: rgba(28,28,30,.86); border: 1px solid rgba(255,255,255,.32); color: #fff;
+    font: 15px/42px system-ui, sans-serif; text-align: center; z-index: 2147483647; }
+  .h5mt-pill[hidden] { display: none; }
   .h5mt-pl-eps-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 6px; }
   .h5mt-pl.h5mt-rot { right: auto; bottom: auto; left: 50%; top: 50%; width: 100vh; height: 100vw;
     transform: translate(-50%,-50%) rotate(90deg); }
   `;
 
   var PAGE_CSS = `
+  .h5mt-taken { visibility: hidden !important; pointer-events: none !important; }
   html.h5mt-fs, html.h5mt-fs body { overflow: hidden !important; }
   .h5mt-stage { position: fixed !important; top: 0 !important; left: 0 !important;
     width: 100vw !important; height: 100vh !important; height: 100dvh !important;
@@ -1294,6 +1387,19 @@
       if (pl.eps.length && pl.cur >= 0 && pl.cur + 1 < pl.eps.length) switchEpisode(pl.cur + 1);
     });
 
+    reopenEl = D.createElement('div');
+    reopenEl.className = 'h5mt-pill';
+    reopenEl.textContent = '▶';
+    reopenEl.hidden = true;
+    reopenEl.addEventListener('click', function (e) {
+      e.stopPropagation();
+      e.preventDefault();
+      reopenEl.hidden = true;
+      take.dismissed = false;
+      startTakeover();
+    });
+    sh.appendChild(reopenEl);
+
     toastEl = D.createElement('div');
     toastEl.className = 'h5mt-toast';
     sh.appendChild(toastEl);
@@ -1392,7 +1498,8 @@
     h += '</div>';
     h += '<div class="h5mt-row"><input id="h5mt-dom" placeholder="example.com" autocapitalize="off" autocomplete="off" spellcheck="false">';
     h += '<button data-act="addAllow">加入启用</button><button data-act="addDeny">加入排除</button></div>';
-    h += '<div class="h5mt-row"><button data-act="tgGesture">触摸手势：' + (cfg.gesture ? '开' : '关') + '</button>';
+    h += '<div class="h5mt-row"><button data-act="tgTake">接管站点播放器：' + (cfg.takeover ? '开' : '关') + '</button>';
+    h += '<button data-act="tgGesture">触摸手势：' + (cfg.gesture ? '开' : '关') + '</button>';
     h += '<button data-act="tgBall">悬浮球：' + (cfg.ball ? '开' : '关') + '</button>';
     h += '<button data-act="tgSkin">控制条：' + (cfg.skin ? '开' : '关') + '</button></div>';
     return h;
@@ -1534,6 +1641,11 @@
         break;
       }
       case 'tgGesture': cfg.gesture = !cfg.gesture; saveCfg(); renderPanel(); break;
+      case 'tgTake':
+        cfg.takeover = !cfg.takeover; saveCfg(); renderPanel();
+        if (cfg.takeover) { take.dismissed = false; tryAutoTakeover(); }
+        else if (take.active) closePlayer();
+        break;
       case 'tgBall':
         cfg.ball = !cfg.ball; saveCfg();
         if (ballEl) ballEl.style.display = cfg.ball ? '' : 'none';
@@ -1645,7 +1757,7 @@
 
   function tickFast() {
     try {
-      if (pl.open) { updatePlayerUi(); return; }
+      if (pl.open) { updatePlayerUi(); anchorPlayer(); return; }
       if (!video || !cfg.skin || !skinEl || !host) { hideSkin(); return; }
       var r = topRect(video);
       if (!r || r.width < 160 || r.height < 90 || r.bottom < 24 || r.top > innerHeight - 24) {
@@ -1694,9 +1806,10 @@
     ensureHost();
     if (pl.open) return;
     pickVideo();
-    if (video && replaceNativeOn()) {
+    if (video && replaceNativeOn() && cfg.skin) {
       try { if (video.controls) video.controls = false; } catch (e) {}
     }
+    tryAutoTakeover();
   }
 
   setInterval(tick, 900);
