@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         H5 视频工具箱（手机版）
 // @namespace    https://eta.local/h5-video-tools-mobile
-// @version      3.0.0
+// @version      3.1.0
 // @description  手机浏览器视频增强：接管站点播放器（MacCMS player_aaaa 直链 + hls.js）换成自带播放界面与选集、播放器手势（双击播放暂停 / 左右滑动调进度 / 上下滑动调亮度与音量 / 长按 2x / 双指缩放）、更多面板（下载 / 复制链接 / 画面比例 / 画中画）、倍速与进度记忆、媒体地址提取与下载；支持 iframe 与 Shadow DOM 里的视频；站点启用/排除可配置｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        *://*/*
@@ -55,6 +55,7 @@
     if (typeof c.crop !== 'boolean') c.crop = false;
     if (typeof c.skin !== 'boolean') c.skin = false;
     if (typeof c.takeover !== 'boolean') c.takeover = true;
+    if (typeof c.autoPlay !== 'boolean') c.autoPlay = true;
     if (typeof c.aspect !== 'string') c.aspect = 'contain';
     if (!c.ballPos || typeof c.ballPos.x !== 'number') c.ballPos = { x: -1, y: -1 };
     c.allow = c.allow.map(normDomain).filter(Boolean);
@@ -97,7 +98,16 @@
     setTimeout(function () { location.reload(); }, 400);
   }
 
-  if (!isAllowed(HOST)) {
+  // 直接打开的视频文件类型（页面 URL 本身就是这些格式时，直接起内置播放器）
+  var DIRECT_MEDIA_RE = /\.(m3u8|mpd|ts|m2ts|mp4|m4v|flv|f4v|webm|mkv|mov|avi|3gp|m4s|m4a|aac|mp3|ogg|oga|opus|flac|wav)(?:$|\?|#)/i;
+  function isDirectMediaUrl(u) {
+    try {
+      var x = new URL(u, location.href);
+      return DIRECT_MEDIA_RE.test(x.pathname + x.search);
+    } catch (e) { return false; }
+  }
+  // 直链页面始终接管，不受站点白名单限制
+  if (!isAllowed(HOST) && !isDirectMediaUrl(location.href)) {
     try { GM_registerMenuCommand('在此站点启用「H5 视频工具箱」', toggleCurrentSite); } catch (e) {}
     return;
   }
@@ -1150,7 +1160,7 @@
 
   /* ================== 内置播放器 ================== */
 
-  var pl = { open: false, hls: null, url: '', eps: [], cur: -1, pa: null, lines: [], lineSid: '' };
+  var pl = { open: false, hls: null, url: '', eps: [], cur: -1, pa: null, lines: [], lineSid: '', blobUrl: '' };
   var plVideo = null, playerEl = null, skinEl = null;
   var seekLock = 0, skinSeekLock = 0;
   var uiTimer = 0, pendingResume = null, lastSaveAt = 0, activeKey = '';
@@ -1251,6 +1261,16 @@
   }
   function destroyHls() {
     if (pl.hls) { try { pl.hls.destroy(); } catch (e) {} pl.hls = null; }
+    if (pl.blobUrl) { try { URL.revokeObjectURL(pl.blobUrl); } catch (e) {} pl.blobUrl = ''; }
+  }
+  // 单个 .ts 不能直接塞给 <video>，包一层 inline m3u8 让 hls.js 去拉
+  function tsPlaylistBlob(tsUrl) {
+    try {
+      var txt = '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:60\n#EXT-X-MEDIA-SEQUENCE:0\n' +
+                '#EXTINF:60,\n' + tsUrl + '\n#EXT-X-ENDLIST\n';
+      var blob = new Blob([txt], { type: 'application/vnd.apple.mpegurl' });
+      return URL.createObjectURL(blob);
+    } catch (e) { return ''; }
   }
   function tryPlay(v) {
     try {
@@ -1270,7 +1290,13 @@
     pendingResume = getProgress(activeKey) || null;
     if (pendingResume) toast('已载入上次进度 ' + fmtTime(pendingResume));
     showPlayerUi();
-    if (/m3u8/i.test(url)) {
+    // 单个 .ts 走 inline m3u8；.m3u8/.mpd 走 hls.js
+    var srcUrl = url;
+    if (/\.(ts|m2ts)(?:$|\?|#)/i.test(url)) {
+      var tb = tsPlaylistBlob(url);
+      if (tb) { pl.blobUrl = tb; srcUrl = tb; }
+    }
+    if (/m3u8/i.test(srcUrl) || /\.(ts|m2ts)(?:$|\?|#)/i.test(url)) {
       loadHls(function (Hls) {
         if (pl.url !== url) return;
         if (Hls && Hls.isSupported()) {
@@ -1284,18 +1310,18 @@
                 if (data.type === 'networkError') { try { h.startLoad(); } catch (e) {} }
               }
             });
-            h.loadSource(url);
+            h.loadSource(srcUrl);
             h.attachMedia(v);
           } catch (e) { toast('hls 初始化失败：' + e.message); }
         } else if (v.canPlayType('application/vnd.apple.mpegurl')) {
-          v.src = url;
+          v.src = srcUrl;
         } else {
           toast('m3u8 需要 hls.js（加载失败或被拦截）');
         }
         tryPlay(v);
       });
     } else {
-      v.src = url;
+      v.src = srcUrl;
       tryPlay(v);
     }
     updatePlayerUi();
@@ -1538,6 +1564,48 @@
       }
     } catch (e) {}
     return pa;
+  }
+
+  var autoDirectDone = false, autoSniffDone = false, autoSniffTries = 0;
+  var SNIFF_PICK_RE = /\.(m3u8|mp4|webm|mov|m4v)(?:$|\?)/i;
+
+  function mediaNameOf(u) {
+    try {
+      var x = new URL(u, location.href);
+      var n = x.pathname.split('/').pop() || '';
+      n = decodeURIComponent(n);
+      return n || x.hostname;
+    } catch (e) { return ''; }
+  }
+
+  function tryAutoDirect() {
+    if (!cfg.autoPlay) return;
+    if (pl.open || take.active || take.dismissed) return;
+
+    // ① 页面 URL 本身就是视频直链：直接起内置播放器
+    if (isDirectMediaUrl(location.href)) {
+      if (autoDirectDone) return;
+      autoDirectDone = true;
+      setEpisodes([]);
+      openPlayer(location.href, mediaNameOf(location.href) || D.title || '直链播放');
+      toast('检测到直链视频，已启动内置播放器');
+      return;
+    }
+
+    // ② 嗅探到 m3u8 / mp4，且页面自己没有任何播放器（无 player_aaaa、无 <video>）
+    if (autoSniffDone || video) return;
+    if (getPagePa()) return;
+    if (autoSniffTries++ > 24) return;   // 最多试 24 轮（约 20 秒），之后不再读 performance/资源
+    collectSiteMedia();
+    var pick = null;
+    for (var i = 0; i < mediaList.length; i++) {
+      if (SNIFF_PICK_RE.test(mediaList[i].url)) { pick = mediaList[i]; break; }
+    }
+    if (!pick) return;
+    autoSniffDone = true;
+    setEpisodes([]);
+    openPlayer(pick.url, pick.label || mediaNameOf(pick.url) || D.title || '直链播放');
+    toast('嗅探到视频直链，已启动内置播放器');
   }
 
   function tryAutoTakeover() {
@@ -1970,6 +2038,9 @@
       if (!plVideo.paused) saveProgress(false);
     });
     plVideo.addEventListener('loadedmetadata', function () { if (pl.open) applyResume(); });
+    plVideo.addEventListener('error', function () {
+      if (pl.open) toast('播放失败（格式不支持或被跨域拦截）');
+    });
     plVideo.addEventListener('pause', function () { if (pl.open) { updatePlayerUi(); saveProgress(true); } });
     plVideo.addEventListener('play', function () { if (pl.open) { updatePlayerUi(); showPlayerUi(); } });
     plVideo.addEventListener('ended', function () {
@@ -2208,6 +2279,7 @@
     h += '<div class="h5mt-row"><input id="h5mt-dom" placeholder="example.com" autocapitalize="off" autocomplete="off" spellcheck="false">';
     h += '<button data-act="addAllow">加入启用</button><button data-act="addDeny">加入排除</button></div>';
     h += '<div class="h5mt-row"><button data-act="tgTake">接管站点播放器：' + (cfg.takeover ? '开' : '关') + '</button>';
+    h += '<button data-act="tgAuto">直链自动播放：' + (cfg.autoPlay ? '开' : '关') + '</button>';
     h += '<button data-act="tgGesture">触摸手势：' + (cfg.gesture ? '开' : '关') + '</button>';
     h += '<button data-act="tgBall">悬浮球：' + (cfg.ball ? '开' : '关') + '</button>';
     h += '<button data-act="tgSkin">控制条：' + (cfg.skin ? '开' : '关') + '</button></div>';
@@ -2382,6 +2454,10 @@
         if (cfg.takeover) { take.dismissed = false; tryAutoTakeover(); }
         else if (take.active) closePlayer();
         break;
+      case 'tgAuto':
+        cfg.autoPlay = !cfg.autoPlay; saveCfg(); renderPanel();
+        if (cfg.autoPlay) tryAutoDirect();
+        break;
       case 'tgBall':
         cfg.ball = !cfg.ball; saveCfg();
         if (ballEl) ballEl.style.display = cfg.ball ? '' : 'none';
@@ -2458,6 +2534,11 @@
   try {
     GM_registerMenuCommand('⚙ 打开 H5 视频工具箱', openPanel);
     GM_registerMenuCommand('▶ 用内置播放器播放', openBestPlayer);
+    GM_registerMenuCommand('开启/关闭直链自动播放', function () {
+      cfg.autoPlay = !cfg.autoPlay; saveCfg();
+      toast('直链自动播放：' + (cfg.autoPlay ? '开' : '关'));
+      if (cfg.autoPlay) tryAutoDirect();
+    });
     GM_registerMenuCommand('启用/排除当前站点', toggleCurrentSite);
     GM_registerMenuCommand('显示/隐藏悬浮球', function () {
       cfg.ball = !cfg.ball; saveCfg();
@@ -2559,6 +2640,7 @@
       try { if (video.controls) video.controls = false; } catch (e) {}
     }
     tryAutoTakeover();
+    tryAutoDirect();
   }
 
   setInterval(tick, 900);
