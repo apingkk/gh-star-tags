@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         H5 视频工具箱（手机版）
 // @namespace    https://eta.local/h5-video-tools-mobile
-// @version      2.2.0
+// @version      2.2.1
 // @description  手机浏览器视频增强：播放器内控制条取代原生控件（贴视频底部，左播放/进度/时间，右倍速/全屏/更多）、内置播放器（hls.js，自动识别 MacCMS 的 player_aaaa 与选集）、点击切换控件显隐、双击手势、网页全屏旋转、倍速与进度记忆、画中画、截图、缩放裁剪、媒体地址提取与下载；支持 iframe 与 Shadow DOM 里的视频；站点启用/排除可配置｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        *://*/*
@@ -251,7 +251,7 @@
 
   var video = null;
   var zoom = 1, panX = 0, panY = 0, origTransform = null;
-  var webFS = false, stage = null, rotated = false;
+  var webFS = false, stage = null, rotated = false, stageFsActive = false;
   var scanTick = 0;
 
   function lightVideos() {
@@ -594,25 +594,40 @@
 
   function toggleNativeFS() {
     if (pl.open) return togglePlayerFullscreen();
+    if (D.fullscreenElement) {
+      try { D.exitFullscreen(); } catch (e) {}
+      if (webFS) exitWebFS();
+      return;
+    }
+    if (webFS) { exitWebFS(); return; }
     if (!pickVideo()) return toast('未找到视频');
-    if (D.fullscreenElement) { try { D.exitFullscreen(); } catch (e) {} return; }
-    if (!webFS) enterWebFS();
+    enterWebFS();
     var el = stage || findStage(video);
     if (!el) return;
     var fn = el.requestFullscreen || el.webkitRequestFullscreen;
     if (!fn) return toast('浏览器不支持全屏 API');
     try {
       var p = fn.call(el, { navigationUI: 'hide' });
-      if (p && p.then) p.then(tryLockLandscape).catch(function () {});
-    } catch (e) { toast('全屏失败'); }
+      if (p && p.then) {
+        p.then(tryLockLandscape, function () { toast('系统全屏不可用，已用网页全屏'); });
+      }
+    } catch (e) { toast('系统全屏不可用，已用网页全屏'); }
   }
 
   D.addEventListener('fullscreenchange', function () {
     var fe = D.fullscreenElement;
     if (webFS && stage && fe === stage) {
+      stageFsActive = true;
       if (host && host.parentNode !== stage) { try { stage.appendChild(host); } catch (e) {} }
-    } else if (host && host.parentNode !== D.documentElement) {
-      try { D.documentElement.appendChild(host); } catch (e) {}
+    } else {
+      if (host && host.parentNode !== D.documentElement) {
+        try { D.documentElement.appendChild(host); } catch (e) {}
+      }
+      if (!fe && stageFsActive) {
+        stageFsActive = false;
+        exitWebFS();
+        return;
+      }
     }
     if (!fe) tryUnlockOrientation();
     if (webFS) syncRotation();
@@ -965,7 +980,7 @@
     if (!fn) return toast('浏览器不支持全屏 API');
     try {
       var p = fn.call(playerEl);
-      if (p && p.then) p.then(tryLockLandscape).catch(function () {});
+      if (p && p.then) p.then(tryLockLandscape, function () { toast('系统全屏不可用'); });
     } catch (e) { toast('全屏失败'); }
   }
   function pauseDeepVideos() {
@@ -1144,25 +1159,25 @@
   /* 内置播放器 */
   .h5mt-pl { position: fixed; inset: 0; background: #000; z-index: 2147483646; overflow: hidden; }
   .h5mt-pl[hidden] { display: none; }
-  .h5mt-pl-video { position: absolute; inset: 0; width: 100%; height: 100%;
+  .h5mt-pl-video { z-index: 1; position: absolute; inset: 0; width: 100%; height: 100%;
     object-fit: contain; background: #000; }
   .h5mt-pl-top, .h5mt-pl-ctl { transition: opacity .18s, transform .18s; }
   .h5mt-pl.h5mt-uihide .h5mt-pl-top { opacity: 0; pointer-events: none; }
   .h5mt-pl.h5mt-uihide .h5mt-pl-ctl { opacity: 0; pointer-events: none; }
-  .h5mt-pl-top { position: absolute; left: 0; right: 0; top: 0; display: flex; gap: 8px; align-items: center;
+  .h5mt-pl-top { z-index: 3; position: absolute; left: 0; right: 0; top: 0; display: flex; gap: 8px; align-items: center;
     padding: 8px 10px; background: linear-gradient(rgba(0,0,0,.65), rgba(0,0,0,0)); color: #fff;
     font: 13px system-ui, sans-serif; }
   .h5mt-pl-title { flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .h5mt-pl-top button { flex: 0 0 auto !important; min-height: 34px !important; padding: 0 10px !important;
     background: rgba(255,255,255,.16) !important; border: none !important; color: #fff !important; font-size: 13px !important; }
-  .h5mt-pl-ctl { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 6px;
+  .h5mt-pl-ctl { z-index: 2; position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 6px;
     padding: 8px 10px 14px; background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,.8)); color: #fff; }
   .h5mt-pl-ctl button { flex: 0 0 auto !important; min-height: 36px !important; padding: 0 9px !important;
     background: rgba(255,255,255,.14) !important; border: none !important; color: #fff !important; font-size: 13px !important; }
   .h5mt-pl-time { font-size: 11px; flex: 0 0 auto; min-width: 78px; text-align: center; }
   .h5mt-pl-seek { flex: 1 1 auto !important; min-width: 30px; min-height: 0 !important; height: 26px; padding: 0 !important;
     border: none !important; background: transparent !important; accent-color: #4ea1ff; }
-  .h5mt-pl-eps { position: absolute; left: 0; right: 0; top: 44px; bottom: 64px; background: rgba(12,12,14,.97);
+  .h5mt-pl-eps { z-index: 4; position: absolute; left: 0; right: 0; top: 44px; bottom: 64px; background: rgba(12,12,14,.97);
     overflow: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
   .h5mt-pl-eps[hidden] { display: none; }
   .h5mt-pl-eps-hd { display: flex; justify-content: space-between; align-items: center; color: #fff;
@@ -1194,7 +1209,7 @@
     if (!root) return false;
     host = D.createElement('div');
     host.id = 'h5mt-host';
-    host.style.cssText = 'all:initial;position:fixed;top:0;left:0;width:0;height:0;';
+    host.style.cssText = 'all:initial;position:fixed;top:0;left:0;width:0;height:0;z-index:2147483647;';
     if (!host.attachShadow) return false;
     sh = host.attachShadow({ mode: 'open' });
     root.appendChild(host);
