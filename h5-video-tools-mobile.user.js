@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         H5 视频工具箱（手机版）
 // @namespace    https://eta.local/h5-video-tools-mobile
-// @version      2.8.1
+// @version      3.0.0
 // @description  手机浏览器视频增强：接管站点播放器（MacCMS player_aaaa 直链 + hls.js）换成自带播放界面与选集、播放器手势（双击播放暂停 / 左右滑动调进度 / 上下滑动调亮度与音量 / 长按 2x / 双指缩放）、更多面板（下载 / 复制链接 / 画面比例 / 画中画）、倍速与进度记忆、媒体地址提取与下载；支持 iframe 与 Shadow DOM 里的视频；站点启用/排除可配置｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        *://*/*
@@ -740,10 +740,46 @@
 
   /* ================== MacCMS player_aaaa / 选集 ================== */
 
+  // MacCMS 的 url 可能是混淆过的：encrypt=1 base64，encrypt=2 base64 后再 urlencode
+  function decodePlayUrl(u) {
+    if (!u || typeof u !== 'string') return u;
+    u = u.trim();
+    if (/^https?:\/\//i.test(u)) return u;
+    var tries = [];
+    try {
+      var b = u.replace(/-/g, '+').replace(/_/g, '/').replace(/\s+/g, '');
+      while (b.length % 4) b += '=';
+      var d = atob(b);
+      tries.push(d);
+      if (d.indexOf('%') >= 0) {
+        try { tries.push(decodeURIComponent(d)); } catch (e) {}
+      }
+    } catch (e) {}
+    try { tries.push(decodeURIComponent(u)); } catch (e) {}
+    try { var rv = u.split('').reverse().join(''); if (/^https?:\/\//i.test(rv)) tries.push(rv); } catch (e) {}
+    for (var i = 0; i < tries.length; i++) {
+      var t = tries[i];
+      if (/^https?:\/\//i.test(t)) return t;
+      try {
+        var b2 = t.replace(/-/g, '+').replace(/_/g, '/');
+        while (b2.length % 4) b2 += '=';
+        var d2 = atob(b2);
+        if (d2.indexOf('%') >= 0) d2 = decodeURIComponent(d2);
+        if (/^https?:\/\//i.test(d2)) return d2;
+      } catch (e) {}
+    }
+    return u;
+  }
+  function fixPa(pa) {
+    if (!pa || typeof pa !== 'object') return pa;
+    if (pa.url) pa.url = decodePlayUrl(pa.url);
+    if (pa.url_next) pa.url_next = decodePlayUrl(pa.url_next);
+    return pa;
+  }
   function macInfo() {
     try {
       var pa = W.player_aaaa || W.player_data;
-      if (pa && pa.url) return pa;
+      if (pa && pa.url) return fixPa(pa);
     } catch (e) {}
     return null;
   }
@@ -774,7 +810,7 @@
       var start = html.indexOf('{', m.index);
       if (start < 0) break;
       var r = tryJson(scanObject(html, start));
-      if (r && r.url) return r;
+      if (r && r.url) return fixPa(r);
     }
     return null;
   }
@@ -938,6 +974,153 @@
     for (var i = 0; i < pl.eps.length; i++) if (pl.eps[i].cur) { pl.cur = i; break; }
     pl.eps.forEach(function (e, i) { e.cur = (i === pl.cur); });
   }
+
+  function currentSid() {
+    var pa = pl.pa || macInfo();
+    if (pa && pa.sid != null && pa.sid !== '') return String(pa.sid);
+    var ids = urlIds(location.href);
+    return (ids && ids.sid) ? String(ids.sid) : '';
+  }
+  function isEpText(t) {
+    return /第\s*\d+\s*[集话話期回]|^\s*(?:EP?|E)?\s*\d+\s*$|^\s*\d+\s*[集话話期回]?\s*$/i.test(t || '');
+  }
+  function cleanName(t) {
+    return String(t || '').replace(/[\ue000-\uf8ff]/g, '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  var NAV_TEXT = /^(上|下|前|后|上一|下一)一?[集话話期回頁页]?$|^(上集|下集|上一集|下一集|首集|末集|尾集|返回|展开|收起|倒序|正序|排序)/;
+  // 把整页的同剧链接按线路(sid)分组，顺便从线路 tab 上取线路名
+  function parseLines() {
+    var curIds = urlIds(location.href);
+    var pa = pl.pa || macInfo();
+    var curId = (curIds && curIds.id) || (pa && pa.id) || '';
+    var map = {}, order = [], seen = {};
+
+    var add = function (sid, href, label, nid) {
+      sid = String(sid);
+      if (!map[sid]) map[sid] = { sid: sid, name: '', eps: [] };
+      if (order.indexOf(sid) < 0) order.push(sid);
+      if (!href) return;
+      var key = sid + '|' + href;
+      if (seen[key]) return;
+      seen[key] = 1;
+      var L = map[sid];
+      L.eps.push({ href: href, label: label || ('第' + (nid || (L.eps.length + 1)) + '集'), nid: nid || 0 });
+    };
+
+    var all = [];
+    try { all = D.querySelectorAll('a[href]'); } catch (e) {}
+    for (var i = 0; i < all.length; i++) {
+      var a = all[i];
+      if (!a.href) continue;
+      if (a.closest && a.closest('#h5mt-host')) continue;
+      var rawHref = a.getAttribute ? (a.getAttribute('href') || '') : '';
+      if (!rawHref || rawHref === '#' || rawHref.indexOf('javascript') === 0) continue;
+      var ids = urlIds(a.href);
+      if (!ids || !ids.sid) continue;
+      if (curId && ids.id && String(ids.id) !== String(curId)) continue;
+      var txt = cleanName(a.textContent);
+      if (NAV_TEXT.test(txt)) continue;         // 上集/下集/展开… 不算集
+      // 线路 tab 的链接（指向该线路第 1 集）只用来取线路名，不算一集
+      var inTab = false;
+      try { inTab = !!(a.closest && a.closest('li.tab-play, .tab-play, [class*="line-tab"], [class*="source-tab"], .play-source li, [class*="line-list"] li, [class*="route"] li')); } catch (e) {}
+      if (inTab) {
+        add(ids.sid, null);
+        if (!map[ids.sid].name && txt && txt.length <= 10 && !isEpText(txt)) map[ids.sid].name = txt;
+        continue;
+      }
+      var href = a.href.split('#')[0];
+      add(ids.sid, href, txt, parseInt(ids.nid, 10) || 0);
+      if (!map[ids.sid].name && txt && txt.length <= 10 && !isEpText(txt)) map[ids.sid].name = txt;
+    }
+
+    // 线路 tab（当前线路那条通常是 javascript:，没有 sid）
+    var tabOrder = [];
+    try {
+      var tabs = D.querySelectorAll('li.tab-play, .tab-play, [class*="line-tab"], [class*="source-tab"], .play-source li, [class*="line-list"] li, [class*="route"] li');
+      for (var t = 0; t < tabs.length; t++) {
+        var el = tabs[t];
+        var a2 = el.querySelector('a');
+        var hp = a2 ? (a2.getAttribute('href') || '') : '';
+        var tIds = (hp && hp.indexOf('javascript') < 0) ? urlIds(hp) : null;
+        var ttitle = cleanName(el.getAttribute('title'));
+        var name = ttitle || cleanName(el.textContent);
+        name = name.replace(/\s*\d+\s*$/, '').trim();
+        if (!name || name.length > 12) continue;
+        var sid = (tIds && tIds.sid) ? String(tIds.sid) : currentSid();
+        if (!sid) continue;
+        add(sid, null);
+        if (ttitle) map[sid].name = name;          // tab title 更干净，直接采用
+        else if (!map[sid].name) map[sid].name = name;
+        if (tabOrder.indexOf(sid) < 0) tabOrder.push(sid);
+      }
+    } catch (e) {}
+
+    var finalOrder = tabOrder.slice();
+    for (var o = 0; o < order.length; o++) if (finalOrder.indexOf(order[o]) < 0) finalOrder.push(order[o]);
+
+    var lines = [];
+    for (var f = 0; f < finalOrder.length; f++) {
+      var L = map[finalOrder[f]];
+      if (!L) continue;
+      if (L.eps.length > 1) {
+        var anyNid = false;
+        for (var q = 0; q < L.eps.length; q++) if (L.eps[q].nid) anyNid = true;
+        if (anyNid) L.eps.sort(function (x, y) { return (x.nid || 0) - (y.nid || 0); });
+      }
+      if (!L.name) L.name = '线路' + L.sid;
+      lines.push(L);
+    }
+    // 当前线路没有可用集时，退而用有集数的线路
+    return lines;
+  }
+
+  function lineName(sid) {
+    var lines = pl.lines || [];
+    for (var i = 0; i < lines.length; i++) if (String(lines[i].sid) === String(sid)) return lines[i].name;
+    return '';
+  }
+
+  function applyLine(sid) {
+    var lines = pl.lines || [];
+    var line = null;
+    for (var i = 0; i < lines.length; i++) if (String(lines[i].sid) === String(sid)) line = lines[i];
+    if (!line) line = lines[0];
+    if (!line) { pl.eps = []; pl.cur = -1; refreshEpsUi(); return; }
+    pl.lineSid = String(line.sid);
+    var curN = normalizeUrl(location.href);
+    pl.eps = line.eps.map(function (e) {
+      return { href: e.href, label: e.label, nid: e.nid, cur: normalizeUrl(e.href) === curN };
+    });
+    pl.cur = -1;
+    for (var k = 0; k < pl.eps.length; k++) if (pl.eps[k].cur) { pl.cur = k; break; }
+    refreshEpsUi();
+  }
+
+  function reloadPlaylist() {
+    pl.lines = parseLines();
+    if (!pl.lines.length) { pl.eps = []; pl.cur = -1; refreshEpsUi(); return; }
+    var sid = currentSid();
+    var ok = false;
+    for (var i = 0; i < pl.lines.length; i++) if (String(pl.lines[i].sid) === String(sid)) ok = true;
+    applyLine(ok ? sid : pl.lines[0].sid);
+    var curN = normalizeUrl(location.href);
+    pl.cur = -1;
+    for (var k = 0; k < pl.eps.length; k++) if (normalizeUrl(pl.eps[k].href) === curN) { pl.cur = k; break; }
+    pl.eps.forEach(function (e, i) { e.cur = (i === pl.cur); });
+    refreshEpsUi();
+  }
+
+  function linesHtml() {
+    var lines = pl.lines || [];
+    if (lines.length < 2) return '';
+    var h = '';
+    for (var i = 0; i < lines.length; i++) {
+      var L = lines[i];
+      h += '<button class="h5mt-line' + (String(L.sid) === String(pl.lineSid) ? ' is-cur' : '') +
+           '" data-act="line" data-sid="' + esc(L.sid) + '">' + esc(L.name) + '</button>';
+    }
+    return h;
+  }
   function epsListHtml() {
     if (!pl.eps.length) return '<div class="h5mt-empty">未解析到选集列表</div>';
     var h = '';
@@ -953,15 +1136,21 @@
     if (a) a.innerHTML = epsListHtml();
     var b = sh.querySelector('.h5mt-pl-eps-list');
     if (b) b.innerHTML = epsListHtml();
+    var lh = linesHtml();
+    var cs = sh.querySelectorAll('.h5mt-lines');
+    for (var i = 0; i < cs.length; i++) cs[i].innerHTML = lh;
   }
   function titleOf(pa, label) {
     var name = (pa && pa.vod_data && pa.vod_data.vod_name) || D.title || '';
+    var sid = (pa && pa.sid != null) ? pa.sid : pl.lineSid;
+    var ln = lineName(sid);
+    if (ln) name += ' · ' + ln;
     return label ? name + ' · ' + label : name;
   }
 
   /* ================== 内置播放器 ================== */
 
-  var pl = { open: false, hls: null, url: '', eps: [], cur: -1, pa: null };
+  var pl = { open: false, hls: null, url: '', eps: [], cur: -1, pa: null, lines: [], lineSid: '' };
   var plVideo = null, playerEl = null, skinEl = null;
   var seekLock = 0, skinSeekLock = 0;
   var uiTimer = 0, pendingResume = null, lastSaveAt = 0, activeKey = '';
@@ -1260,6 +1449,26 @@
       try { st = findStage(video); } catch (err) {}
       if (st && st !== D.body && st !== D.documentElement && st.getBoundingClientRect().width > 80) return st;
     }
+    // 播放器是跨域 iframe（例如 #skrplayer）：拿不到里面 video，就把 iframe 本身当舞台
+    var best = null, bestScore = 0;
+    try {
+      var ifs = D.querySelectorAll('iframe');
+      var vh = innerHeight || 640;
+      for (var k = 0; k < ifs.length; k++) {
+        var f = ifs[k];
+        if (f.getAttribute('credentialless') !== null) continue;   // 广告位常带 credentialless
+        var r = f.getBoundingClientRect();
+        if (r.width < 200 || r.height < 110) continue;
+        if (r.bottom < 0 || r.top > vh) continue;
+        var ratio = r.width / Math.max(1, r.height);
+        var hint = ((f.id || '') + ' ' + (f.className || '') + ' ' + (f.name || '')).toLowerCase();
+        var isPlayerHint = /player|video|dplayer|artplayer|skr|bofang|tvplayer/.test(hint);
+        if (!isPlayerHint && (ratio < 1.1 || ratio > 3)) continue;
+        var score = r.width * r.height * (isPlayerHint ? 6 : 1);
+        if (score > bestScore) { bestScore = score; best = f; }
+      }
+    } catch (e) {}
+    if (best) return best;
     return null;
   }
 
@@ -1268,6 +1477,9 @@
     if (D.fullscreenElement === playerEl) return;
     if (playerEl.classList.contains('h5mt-full')) return;
     if (!take.active || !take.stage) return;
+    if (take.stage.tagName === 'IFRAME' && take.stage._h5mtSrc) {
+      try { if (take.stage.getAttribute('src') !== 'about:blank') take.stage.src = 'about:blank'; } catch (e) {}
+    }
     var r = take.stage.getBoundingClientRect();
     if (r.width < 60 || r.height < 40) return;
     var vh = innerHeight || 800;
@@ -1288,8 +1500,13 @@
     take.active = true;
     take.stage = stage;
     stage.classList.add('h5mt-taken');
+    // 跨域 iframe 播放器读不到也控不了，直接换成 about:blank 停掉它，免得和我们的声音叠在一起
+    if (stage.tagName === 'IFRAME') {
+      if (!stage._h5mtSrc) stage._h5mtSrc = stage.getAttribute('src') || '';
+      try { if (stage.getAttribute('src') !== 'about:blank') stage.src = 'about:blank'; } catch (e) {}
+    }
     pl.pa = pa;
-    setEpisodes(collectEpisodes());
+    reloadPlaylist();
     var curLabel = pl.cur >= 0 ? pl.eps[pl.cur].label : '';
     openPlayer(pa.url, titleOf(pa, curLabel), true);
     if (reopenEl) reopenEl.hidden = true;
@@ -1298,7 +1515,15 @@
   function stopTakeover() {
     take.active = false;
     take.dismissed = true;
-    if (take.stage) { try { take.stage.classList.remove('h5mt-taken'); } catch (e) {} }
+    if (take.stage) {
+      try { take.stage.classList.remove('h5mt-taken'); } catch (e) {}
+      try {
+        if (take.stage.tagName === 'IFRAME' && take.stage._h5mtSrc) {
+          take.stage.src = take.stage._h5mtSrc;
+          take.stage._h5mtSrc = '';
+        }
+      } catch (e) {}
+    }
     take.stage = null;
     if (reopenEl) reopenEl.hidden = false;
   }
@@ -1379,7 +1604,7 @@
     var pa = getPagePa();
     if (pa && pa.url) {
       pl.pa = pa;
-      setEpisodes(collectEpisodes());
+      reloadPlaylist();
       var curLabel = pl.cur >= 0 ? pl.eps[pl.cur].label : '';
       openPlayer(pa.url, titleOf(pa, curLabel));
       return;
@@ -1424,6 +1649,12 @@
       var pa = parsePaFromHtml(html);
       if (!pa || !pa.url) throw new Error('no url');
       pl.pa = pa;
+      if (pa.sid != null && String(pa.sid) !== String(pl.lineSid)) {
+        pl.lineSid = String(pa.sid);
+      }
+      pl.eps.forEach(function (e, k) { e.cur = (k === i); });
+      pl.cur = i;
+      refreshEpsUi();
       try { history.replaceState(null, '', ep.href); } catch (e) {}
       var box = qs('.h5mt-pl-eps', playerEl);
       if (box) box.hidden = true;
@@ -1475,6 +1706,11 @@
   input { flex: 1 1 45%; min-height: 40px; padding: 6px 10px; border-radius: 10px;
     border: 1px solid #3a3d44; background: #121316; color: #eee; font-size: 14px; }
   .h5mt-eps-panel { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 6px; }
+  .h5mt-lines { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .h5mt-line { flex: 0 0 auto !important; min-height: 34px !important; height: 34px; padding: 0 12px !important;
+    font-size: 13px !important; white-space: nowrap; border-radius: 17px !important; }
+  .h5mt-line.is-cur { background: #2b5c9a !important; border-color: #4ea1ff !important; }
+  .h5mt-pl-eps .h5mt-lines { flex: 0 0 auto; }
   .h5mt-ep { min-height: 36px !important; padding: 6px 4px !important; font-size: 13px !important;
     flex: 0 0 auto !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .h5mt-ep.is-cur { background: #2b5c9a !important; border-color: #4ea1ff !important; }
@@ -1698,6 +1934,7 @@
       '</div>' +
       '<div class="h5mt-pl-eps" hidden>' +
         '<div class="h5mt-pl-eps-hd"><span>选集</span><button data-act="pl-eps-close">✕</button></div>' +
+        '<div class="h5mt-lines"></div>' +
         '<div class="h5mt-pl-eps-list"></div>' +
       '</div>' +
       '<div class="h5mt-more-wrap" hidden>' +
@@ -2010,7 +2247,7 @@
       '<button data-act="media">' + (showMedia ? '▾' : '▸') + ' 媒体地址 (' + mediaList.length + ')</button>' +
       '<button data-act="cfg">' + (showCfg ? '▾' : '▸') + ' 站点设置</button>' +
       '</div>';
-    if (showEps) h += '<div class="h5mt-sub"><div class="h5mt-eps-panel">' + epsListHtml() + '</div></div>';
+    if (showEps) h += '<div class="h5mt-sub"><div class="h5mt-lines">' + linesHtml() + '</div><div class="h5mt-eps-panel">' + epsListHtml() + '</div></div>';
     if (showMedia) h += '<div class="h5mt-sub">' + renderMediaHtml() + '</div>';
     if (showCfg) h += '<div class="h5mt-sub">' + renderCfgHtml() + '</div>';
     h += '</div>';
@@ -2087,10 +2324,25 @@
       case 'openpl': closePanel(); openBestPlayer(); break;
       case 'eps':
         showEps = !showEps;
-        if (showEps && !pl.eps.length) setEpisodes(collectEpisodes());
+        if (showEps && !pl.eps.length) reloadPlaylist();
         renderPanel();
         break;
       case 'ep': switchEpisode(+el.getAttribute('data-i')); if (panelEl && panelEl.style.display !== 'none' && pl.open) closePanel(); break;
+      case 'line': {
+        var sid = el.getAttribute('data-sid');
+        var curNid = (pl.cur >= 0 && pl.eps[pl.cur]) ? (pl.eps[pl.cur].nid || (pl.cur + 1)) : 0;
+        var wasOpen = pl.open;
+        applyLine(sid);
+        if (wasOpen && curNid) {
+          var idx = -1;
+          for (var li = 0; li < pl.eps.length; li++) {
+            if ((pl.eps[li].nid || (li + 1)) === curNid) { idx = li; break; }
+          }
+          if (idx < 0) idx = Math.min(curNid - 1, pl.eps.length - 1);
+          if (idx >= 0) switchEpisode(idx);
+        } else refreshEpsUi();
+        break;
+      }
       case 'media':
         showMedia = !showMedia;
         if (showMedia) { collectResourceEntries(); collectSiteMedia(); }
@@ -2185,7 +2437,7 @@
       case 'pl-eps': {
         var box = qs('.h5mt-pl-eps', playerEl);
         if (box) {
-          if (box.hidden && !pl.eps.length) setEpisodes(collectEpisodes());
+          if (box.hidden && !pl.eps.length) reloadPlaylist();
           box.hidden = !box.hidden;
           if (!box.hidden) refreshEpsUi();
         }
