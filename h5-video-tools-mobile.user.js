@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         H5 视频工具箱（手机版）
 // @namespace    https://eta.local/h5-video-tools-mobile
-// @version      3.5.0
+// @version      3.6.0
 // @description  手机浏览器视频增强：接管站点播放器（MacCMS player_aaaa 直链 + hls.js）换成自带播放界面与选集、播放器手势（双击播放暂停 / 左右滑动调进度 / 上下滑动调亮度与音量 / 长按 2x / 双指缩放）、更多面板（下载 / 复制链接 / 画面比例 / 画中画）、倍速与进度记忆、媒体地址提取与下载；支持 iframe 与 Shadow DOM 里的视频；MSE/DRM 站点走控件接管；站点启用/排除可配置｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        *://*/*
@@ -1242,6 +1242,7 @@
     '<div class="h5mt-mrow">' +
       '<button data-act="pl-download">下载视频</button>' +
       '<button data-act="pl-copylink">复制视频链接</button>' +
+      '<button data-act="pl-info">当前视频信息</button>' +
     '</div>' +
     '<div class="h5mt-mrow"><span>画面比例</span></div>' +
     '<div class="h5mt-mrow">' +
@@ -1358,6 +1359,126 @@
       }
       fillMore(h2 + '</div>');
     }, 350);
+  }
+
+  /* ================== 当前视频信息 ================== */
+
+  function guessFormat(u) {
+    if (!u) return '';
+    try {
+      var m = String(u).split('?')[0].split('#')[0].match(/\.([a-z0-9]{2,5})$/i);
+      if (m) return m[1].toUpperCase();
+    } catch (e) {}
+    return '';
+  }
+
+  function mediaAddrOf() {
+    // 优先：内置播放器实际在播的地址（直链）
+    var u = pl.url || '';
+    if (u && /^https?:/i.test(u)) return { url: u, src: '内置播放器直链', blob: '' };
+    // 其次：video 元素自己的地址
+    var v = plVideo || video;
+    if (v) {
+      var cs = v.currentSrc || v.src || '';
+      if (/^https?:/i.test(cs)) return { url: cs, src: v === plVideo ? '播放器 video' : '站点 video', blob: '' };
+      if (cs.indexOf('blob:') === 0) {
+        // MSE/DRM：拿不到直链，按需求回退成当前网页地址，blob 地址另存一行
+        return { url: location.href, src: '当前网页地址（页面内是 blob: MSE/DRM 流，抓不到直链）', blob: cs };
+      }
+    }
+    // 再退：嗅探到的可播地址
+    var pick = pickPlayableMedia && pickPlayableMedia();
+    if (pick) return { url: pick.url, src: '嗅探到的媒体地址', blob: '' };
+    // 最后：当前网页地址
+    return { url: location.href, src: '当前网页地址（未抓到流地址）', blob: '' };
+  }
+
+  function collectVideoInfo() {
+    var v = plVideo || video;
+    var a = mediaAddrOf();
+    var d = v ? v.duration : NaN;
+    var t = v ? v.currentTime : 0;
+    var w = v ? (v.videoWidth || 0) : 0;
+    var h = v ? (v.videoHeight || 0) : 0;
+
+    // 清晰度
+    var q = '';
+    try {
+      if (pl.hls && pl.hls.levels && pl.hls.levels.length) {
+        var lv = pl.hls.levels[pl.hls.currentLevel >= 0 ? pl.hls.currentLevel : pl.hls.loadLevel] || {};
+        var lh = lv.height || (lv.attrs && lv.attrs.RESOLUTION ? parseInt(String(lv.attrs.RESOLUTION).split('x')[1], 10) : 0);
+        if (lh) q = lh + 'P';
+      }
+    } catch (e) {}
+    if (!q && h) q = h + 'P';
+
+    // 编码 / 轨道
+    var codecs = '';
+    try {
+      if (pl.hls && pl.hls.levels && pl.hls.levels.length) {
+        var lv2 = pl.hls.levels[pl.hls.currentLevel >= 0 ? pl.hls.currentLevel : pl.hls.loadLevel] || {};
+        codecs = lv2.codecSet || (lv2.attrs && lv2.attrs.CODECS) || lv2.videoCodec || '';
+      }
+    } catch (e) {}
+
+    var isBlob = /^blob:/i.test((v && (v.currentSrc || v.src)) || '');
+    var fmt = guessFormat(a.url);
+    if (!fmt) fmt = isBlob ? 'MSE / blob（无直链）' : '未知';
+
+    // 站点画质文案（能读到就带上）
+    var siteQ = '';
+    try {
+      var qbtn = siteQualityBtn && siteQualityBtn();
+      if (qbtn) siteQ = (qbtn.getAttribute('aria-label') || qbtn.getAttribute('title') || qbtn.textContent || '').replace(/\s+/g, ' ').trim();
+    } catch (e) {}
+
+    var mode = adopt ? '控件接管（保留站点原视频源）' : (pl.open ? '直链换源（内置播放器）' : '未接管');
+
+    var rows = [
+      ['播放地址', a.url],
+      ['地址来源', a.src],
+    ];
+    if (a.blob) rows.push(['blob 流地址', a.blob]);
+    rows = rows.concat([
+      ['网页地址', location.href],
+      ['视频标题', (D.title || '').trim()],
+      ['清晰度', q || '未知'],
+      ['分辨率', (w && h) ? (w + ' × ' + h) : '未知'],
+      ['播放格式', fmt],
+      ['编码', codecs || '未知'],
+      ['时长', isFinite(d) && d > 0 ? fmtTime(d) : '未知'],
+      ['当前进度', fmtTime(t)],
+      ['倍速', (Math.round((v && v.playbackRate || 1) * 100) / 100) + 'x'],
+      ['音量', v ? Math.round((v.muted ? 0 : v.volume) * 100) + '%' + (v.muted ? '（静音）' : '') : '—'],
+      ['接管模式', mode],
+      ['线路', lineName(pl.lineSid) || '—'],
+      ['站点画质按钮', siteQ || '—'],
+    ]);
+    return rows;
+  }
+
+  function infoText() {
+    var rows = collectVideoInfo();
+    var out = [];
+    for (var i = 0; i < rows.length; i++) out.push(rows[i][0] + '：' + rows[i][1]);
+    return out.join('\n');
+  }
+
+  function openInfoSheet() {
+    var rows = collectVideoInfo();
+    var h = '<div class="h5mt-pl-more-hd"><span>当前视频信息</span><button data-act="pl-more-close">✕</button></div>';
+    h += '<div class="h5mt-infolist">';
+    for (var i = 0; i < rows.length; i++) {
+      var k = esc(rows[i][0]), val = esc(rows[i][1]);
+      h += '<div class="h5mt-inforow"><span class="k">' + k + '</span><span class="v">' + val + '</span></div>';
+    }
+    h += '</div>';
+    h += '<div class="h5mt-mrow">' +
+      '<button data-act="pl-copyaddr">复制播放地址</button>' +
+      '<button data-act="pl-copyinfo">复制全部信息</button>' +
+      '<button data-act="pl-more-back">返回</button>' +
+      '</div>';
+    fillMore(h);
   }
 
   var qBtnChecked = 0;
@@ -2175,6 +2296,11 @@
     padding: 0 14px !important; flex: 0 0 auto !important; }
   .h5mt-mrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .h5mt-mrow > span { flex: 0 0 auto; color: #9aa0a6; font-size: 12px; }
+  .h5mt-infolist { display: flex; flex-direction: column; gap: 6px; }
+  .h5mt-inforow { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; line-height: 1.45;
+    background: #202227; border-radius: 8px; padding: 7px 10px; }
+  .h5mt-inforow .k { flex: 0 0 78px; color: #9aa0a6; }
+  .h5mt-inforow .v { flex: 1 1 auto; color: #e9e9ea; word-break: break-all; }
   .h5mt-pl-more button { flex: 0 0 auto !important; min-height: 36px !important; height: 36px; padding: 0 12px !important;
     background: #2a2d33 !important; border: 1px solid #3a3d44 !important; border-radius: 8px !important;
     color: #e9e9ea !important; font-size: 13px !important; }
@@ -2800,8 +2926,22 @@
         if (plVideo) { plVideo.muted = !plVideo.muted; updatePlayerUi(); }
         break;
       case 'pl-pip': togglePip(plVideo); break;
-      case 'pl-copylink':
-        if (pl.url) { try { GM_setClipboard(pl.url, 'text'); } catch (e) {} toast('已复制视频链接'); }
+      case 'pl-copylink': {
+        var cu = mediaAddrOf().url;
+        if (cu) { try { GM_setClipboard(cu, 'text'); } catch (e) {} toast('已复制视频链接'); }
+        break;
+      }
+      case 'pl-info': openInfoSheet(); break;
+      case 'pl-more-back': openMore(); break;
+      case 'pl-copyaddr': {
+        var ca = mediaAddrOf().url;
+        try { GM_setClipboard(ca, 'text'); } catch (e) {}
+        toast('已复制播放地址');
+        break;
+      }
+      case 'pl-copyinfo':
+        try { GM_setClipboard(infoText(), 'text'); } catch (e) {}
+        toast('已复制全部信息');
         break;
       case 'pl-download':
         if (pl.url) downloadMedia({ url: pl.url, label: (D.title || 'video').replace(/\s+/g, '_') });
