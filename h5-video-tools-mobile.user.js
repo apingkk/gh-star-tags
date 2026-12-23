@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         H5 视频工具箱（手机版）
 // @namespace    https://eta.local/h5-video-tools-mobile
-// @version      2.6.0
+// @version      2.7.0
 // @description  手机浏览器视频增强：接管站点播放器（MacCMS player_aaaa 直链 + hls.js）换成自带播放界面与选集、播放器手势（双击播放暂停 / 左右滑动调进度 / 上下滑动调亮度与音量 / 长按 2x / 双指缩放）、更多面板（下载 / 复制链接 / 画面比例 / 画中画）、倍速与进度记忆、媒体地址提取与下载；支持 iframe 与 Shadow DOM 里的视频；站点启用/排除可配置｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        *://*/*
@@ -623,9 +623,12 @@
 
   D.addEventListener('fullscreenchange', function () {
     var fe = D.fullscreenElement;
+    // 全屏元素在 Shadow DOM 里时，document.fullscreenElement 返回的是影子宿主 #h5mt-host
+    var hostFs = !!(fe && host && fe === host);
+    if (host) host.classList.toggle('h5mt-host-fs', hostFs);
     if (playerEl) {
-      if (fe === playerEl) playerEl.classList.add('h5mt-full');
-      else playerEl.classList.remove('h5mt-full');
+      var plFs = !!(fe && (fe === playerEl || hostFs || (fe.contains && fe.contains(playerEl))));
+      playerEl.classList.toggle('h5mt-full', plFs);
     }
     if (webFS && stage && fe === stage) {
       stageFsActive = true;
@@ -775,22 +778,46 @@
     }
     return null;
   }
+  // 从 URL 里抽 (剧集 id, 线路 sid, 集 nid)，支持：
+  //   /index.php/vod/play/id/259/sid/1/nid/1.html
+  //   /play/10161-1-1.html                （stui 主题）
+  //   /play/xxxx.html?sid=1&nid=2
+  //   /vodplay/123-1-1.html
+  function urlIds(href) {
+    try {
+      var u = new URL(href, location.href);
+      var p = decodeURIComponent(u.pathname || '');
+      var m;
+      if ((m = p.match(/\/id\/(\d+)\/sid\/(\d+)\/nid\/(\d+)/))) {
+        return { id: m[1], sid: m[2], nid: m[3] };
+      }
+      if ((m = p.match(/\/(?:play|vodplay|bofang)\/(\d+)[-_](\d+)[-_](\d+)(?:\.html?)?/))) {
+        return { id: m[1], sid: m[2], nid: m[3] };
+      }
+      if ((m = p.match(/\/(?:play|vodplay|bofang)\/(\d+)(?:\.html?|\/?)$/))) {
+        return { id: m[1], sid: u.searchParams.get('sid') || '', nid: u.searchParams.get('nid') || '' };
+      }
+      if ((m = p.match(/\/(\d+)[-_](\d+)[-_](\d+)\.html?$/))) {
+        return { id: m[1], sid: m[2], nid: m[3] };
+      }
+      var qi = u.searchParams.get('id') || u.searchParams.get('vod_id');
+      if (qi) return { id: qi, sid: u.searchParams.get('sid') || '', nid: u.searchParams.get('nid') || '' };
+      return null;
+    } catch (e) { return null; }
+  }
   function sameCollection(href) {
     try {
       var cu = new URL(location.href), hu = new URL(href, location.href);
       if (cu.origin !== hu.origin) return false;
-      var cid = (cu.pathname.match(/\/id\/(\d+)/) || [])[1];
-      var hid = (hu.pathname.match(/\/id\/(\d+)/) || [])[1];
-      if (cid && hid) {
-        if (cid !== hid) return false;
-        var cs = (cu.pathname.match(/\/sid\/(\d+)/) || [])[1];
-        var hs = (hu.pathname.match(/\/sid\/(\d+)/) || [])[1];
-        if (cs && hs && cs !== hs) return false;
+      var a = urlIds(location.href), b = urlIds(href);
+      if (a && b && a.id && b.id) {
+        if (a.id !== b.id) return false;
+        if (a.sid && b.sid && a.sid !== b.sid) return false;
         return true;
       }
-      var ci = cu.searchParams.get('id'), hi = hu.searchParams.get('id');
-      if (ci && hi) return ci === hi;
-      return false;
+      // 退化：同一路径目录下，数值只差最后一段（如 /play/xxx-2.html）
+      if (cu.pathname.replace(/[^\/]+$/, '') !== hu.pathname.replace(/[^\/]+$/, '')) return false;
+      return /\d/.test(cu.pathname) && /\d/.test(hu.pathname);
     } catch (e) { return false; }
   }
   function collectEpisodes() {
@@ -798,7 +825,9 @@
     var curN = normalizeUrl(location.href);
     var groups = [
       '.pbs-vod-player__eps-list a', '.pbs-vod-player__eps-item a',
-      '.stui-content__playlist a', 'ul.playlist a', '.playlist a[href]',
+      '.stui-play__list a', '.stui-content__playlist a', 'ul.stui-play__list a',
+      '.play-content .play-item a', '.play-item.cont a',
+      'ul.playlist a', '.playlist a[href]',
       '.vod-playlist a', '.episode-list a', '.anthology a', '.playlist-content a'
     ];
     var nodes = [];
@@ -810,20 +839,25 @@
     }
     if (!nodes.length) {
       try {
-        var as = D.querySelectorAll('a[href*="/vod/play/"], a[href*="nid="]');
+        var as = D.querySelectorAll('a[href*="/vod/play/"], a[href*="nid="], a[href*="/play/"]');
         for (var j = 0; j < as.length; j++) nodes.push(as[j]);
       } catch (e) {}
     }
-    for (var k = 0; k < nodes.length; k++) {
-      var a = nodes[k];
-      var href = a.href;
-      if (!href) continue;
+    var push = function (a, strict) {
+      var href = a && a.href;
+      if (!href) return;
       href = href.split('#')[0];
-      if (seen[href]) continue;
-      if (!sameCollection(href)) continue;
+      if (seen[href]) return;
+      if (strict && !sameCollection(href)) return;
+      if (!strict && urlIds(href) && urlIds(location.href) && urlIds(href).id && urlIds(href).id !== urlIds(location.href).id) return;
       var label = (a.textContent || '').replace(/\s+/g, ' ').trim() || ('第' + (out.length + 1) + '集');
       seen[href] = 1;
       out.push({ href: href, label: label, cur: normalizeUrl(href) === curN });
+    };
+    for (var k = 0; k < nodes.length; k++) push(nodes[k], true);
+    if (!out.length) {
+      // 严格过滤没命中时，放宽到「选集容器里的链接」全部收下（仍排除明显别的剧）
+      for (var k2 = 0; k2 < nodes.length; k2++) push(nodes[k2], false);
     }
     return out;
   }
@@ -1258,6 +1292,7 @@
     if (playerEl) {
       playerEl.hidden = true;
       playerEl.classList.remove('h5mt-anchored', 'h5mt-full', 'h5mt-big');
+      if (host) host.classList.remove('h5mt-host-fs');
       playerEl.style.left = playerEl.style.top = playerEl.style.width = playerEl.style.height = '';
       playerEl.style.visibility = '';
       closeMore();
@@ -1403,7 +1438,8 @@
   /* 内置播放器 */
   .h5mt-pl { position: fixed; inset: 0; background: #000; z-index: 2147483646; overflow: hidden; touch-action: none; }
   .h5mt-pl.h5mt-anchored { inset: auto; }
-  .h5mt-pl.h5mt-full { left: 0 !important; top: 0 !important; width: 100% !important; height: 100% !important; }
+  .h5mt-pl.h5mt-full { left: 0 !important; top: 0 !important; right: auto !important; bottom: auto !important;
+    width: 100% !important; height: 100% !important; }
   .h5mt-pl[hidden] { display: none; }
   .h5mt-pl-video { z-index: 1; position: absolute; inset: 0; width: 100%; height: 100%;
     object-fit: contain; background: #000; touch-action: none; }
@@ -1488,6 +1524,7 @@
   .h5mt-pl.h5mt-ar43 .h5mt-pl-video { aspect-ratio: 4 / 3; }
   `;
   var PAGE_CSS = `
+  #h5mt-host.h5mt-host-fs { width: 100vw !important; height: 100vh !important; }
   .h5mt-taken { visibility: hidden !important; pointer-events: none !important; }
   html.h5mt-fs, html.h5mt-fs body { overflow: hidden !important; }
   .h5mt-stage { position: fixed !important; top: 0 !important; left: 0 !important;
