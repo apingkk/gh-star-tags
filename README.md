@@ -1,19 +1,22 @@
-# gh-star-tags
+# GitHub 星标分类（标签管理）
 
-> 本人自用的用户脚本，由 AI 生成，按需取用。不保证长期维护，改版适配可能滞后。
+> 本人自用的用户脚本，由 AI 生成，按需取用；不保证长期维护，改版适配可能滞后。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 两个针对手机浏览器的 Violentmonkey / Tampermonkey 脚本：
 
-| 脚本 | 作用 |
-| --- | --- |
-| `gh-star-tags.user.js` | 给 GitHub 星标仓库打标签分类，支持坚果云 WebDAV 同步 |
-| `bing-skip-app-dialog.user.js` | 必应搜索结果点开直达目标网页，跳过「继续…/打开必应应用」弹窗 |
+| 脚本 | 安装 | 作用 |
+| --- | :---: | --- |
+| **GitHub 星标分类（标签管理）** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/gh-star-tags.user.js) | 给 GitHub 星标仓库打标签，支持坚果云 WebDAV 同步 |
+| **必应：点结果直达网页** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/bing-skip-app-dialog.user.js) | 跳过「继续…/打开必应应用」弹窗，点搜索结果直接进网页 |
+
+> 点击「📥 点击安装」会打开脚本源码文件；如果装了 Violentmonkey / Tampermonkey，页面会直接弹出安装确认。
+> 没装的话先装脚本管理器：[Violentmonkey](https://violentmonkey.github.io/) · [Tampermonkey](https://www.tampermonkey.net/)
 
 ---
 
-## gh-star-tags.user.js
+## 一、GitHub 星标分类（标签管理）
 
 ### 功能
 
@@ -29,8 +32,7 @@
 ### 安装
 
 1. 浏览器装 [Violentmonkey](https://violentmonkey.github.io/)（或 Tampermonkey）。
-2. 打开脚本地址，点安装：
-   - `https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/gh-star-tags.user.js`
+2. 点这里安装 → **[📥 安装 星标分类脚本](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/gh-star-tags.user.js)**
 3. 首次同步时脚本管理器会询问是否允许访问 `dav.jianguoyun.com`，选允许。
 
 ### 使用
@@ -76,7 +78,7 @@
 
 ---
 
-## bing-skip-app-dialog.user.js
+## 二、必应：点结果直达网页（跳过「继续…」弹窗）
 
 ### 功能
 
@@ -84,13 +86,13 @@
 「继续…　Microsoft 必应应用｜浏览器」的底部弹窗，直接打开目标网页。
 
 - 把必应的跳转包装链接（`/ck/a?...&u=a1<base64>`）还原成真实地址后直接跳转
-- 在主页面捕获阶段就拦掉点击事件，弹窗根本不会出现
+- 在页面捕获阶段就拦掉点击事件，弹窗根本不会出现
 - 兜底：万一弹窗已经渲染出来，MutationObserver 会自动把它移除并解除滚动锁定
 - 站内链接（搜索、图片、视频、分页等 `bing.com/search…`）不拦截，交还给必应
 
 ### 安装
 
-- `https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/bing-skip-app-dialog.user.js`
+- 点这里安装 → **[📥 安装 必应直达脚本](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/bing-skip-app-dialog.user.js)**
 
 ### 说明
 
@@ -102,17 +104,17 @@
 ## 目录
 
 ```
-gh-star-tags.user.js           GitHub 星标分类
-bing-skip-app-dialog.user.js   必应跳过跳转弹窗
+gh-star-tags.user.js           GitHub 星标分类（标签管理）
+bing-skip-app-dialog.user.js   必应：点结果直达网页
 README.md
 LICENSE
 ```
 
-## 致谢 / 声明
+## 声明
 
 - 脚本为本人自用，由 AI 辅助生成，代码供参考，按现状提供。
 - 数据归用户自己，脚本不采集、不上传任何信息（WebDAV 同步只在你配置的账户间进行）。
 
 ## License
 
-MIT（见 `LICENSE`）
+MIT（见 [LICENSE](LICENSE)）
