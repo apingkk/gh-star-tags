@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         H5 视频工具箱（手机版）
 // @namespace    https://eta.local/h5-video-tools-mobile
-// @version      3.1.0
+// @version      3.2.0
 // @description  手机浏览器视频增强：接管站点播放器（MacCMS player_aaaa 直链 + hls.js）换成自带播放界面与选集、播放器手势（双击播放暂停 / 左右滑动调进度 / 上下滑动调亮度与音量 / 长按 2x / 双指缩放）、更多面板（下载 / 复制链接 / 画面比例 / 画中画）、倍速与进度记忆、媒体地址提取与下载；支持 iframe 与 Shadow DOM 里的视频；站点启用/排除可配置｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        *://*/*
@@ -25,10 +25,12 @@
   var HOST = (location.hostname || '').toLowerCase();
 
   var DEFAULT_ALLOW = [
-    'bilibili.com', 'youtube.com', 'douyin.com', 'iqiyi.com', 'youku.com',
-    'mgtv.com', 'v.qq.com', 'weibo.com', 'acfun.cn', 'ixigua.com',
+    'bilibili.com', 'bilibili.tv', 'youtube.com', 'douyin.com', 'iqiyi.com', 'iq.com',
+    'youku.com', 'mgtv.com', 'v.qq.com', 'weibo.com', 'acfun.cn', 'ixigua.com',
     'toutiao.com', 'miguvideo.com', 'huya.com', 'douyu.com', 'twitch.tv',
-    'ted.com', 'vimeo.com'
+    'ted.com', 'vimeo.com', 'wetv.vip', 'viu.com', 'viu.tv',
+    'mytvsuper.com', 'tvbanywherena.com', 'netflix.com', 'disneyplus.com',
+    'primevideo.com', 'hbomax.com', 'max.com', 'hulu.com', 'dailymotion.com'
   ];
 
   function normDomain(s) {
@@ -106,11 +108,17 @@
       return DIRECT_MEDIA_RE.test(x.pathname + x.search);
     } catch (e) { return false; }
   }
-  // 直链页面始终接管，不受站点白名单限制
-  if (!isAllowed(HOST) && !isDirectMediaUrl(location.href)) {
+  // 未启用站点：挂一个「在此站点启用」菜单；同时进入自动探测（页面有播放器就自动启动）
+  var AUTO_START = !isAllowed(HOST) && !isDirectMediaUrl(location.href);
+  if (AUTO_START) {
     try { GM_registerMenuCommand('在此站点启用「H5 视频工具箱」', toggleCurrentSite); } catch (e) {}
-    return;
+    try { GM_registerMenuCommand('▶ 立即在此页启动 H5 视频工具箱', function () { boot(true); }); } catch (e) {}
   }
+
+  var BOOTED = false;
+  function boot(force) {
+    if (BOOTED) return;
+    BOOTED = true;
 
   var SITE = /bilibili\.com$/.test(HOST) ? 'bilibili'
     : /youtube\.com$/.test(HOST) ? 'youtube'
@@ -2645,5 +2653,47 @@
 
   setInterval(tick, 900);
   setInterval(tickFast, 300);
+
+  // 自动激活后的提示（等 ensureHost 造好 toast 再弹）
+  if (AUTO_START) {
+    setTimeout(function () { try { toast('已自动启用 · 菜单/悬浮球可用'); } catch (e) {} }, 1200);
+  }
+  } // boot
+
+  /* ================== 启动 ================== */
+
+  function hasPlayerOnPage() {
+    try {
+      var vs = D.getElementsByTagName('video');
+      for (var i = 0; i < vs.length; i++) {
+        var r = vs[i].getBoundingClientRect();
+        if (r.width >= 120 && r.height >= 60) return true;
+      }
+      if (D.querySelector('.dplayer, .art-video-player, .video-js, .xgplayer, .jwplayer, .plyr, .html5-video-player, .shaka-video-container, #bilibili-player, #mytvsuper-player, .mac-player')) return true;
+      var ifs = D.querySelectorAll('iframe');
+      for (var k = 0; k < ifs.length; k++) {
+        var f = ifs[k];
+        if (f.getAttribute('credentialless') !== null) continue;
+        var r2 = f.getBoundingClientRect();
+        if (r2.width < 200 || r2.height < 110) continue;
+        var hint = ((f.id || '') + ' ' + (f.className || '') + ' ' + (f.src || '')).toLowerCase();
+        if (/player|video|hls|dash|mytv|tvb|viu/.test(hint)) return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  var detectTimer = 0, detectTries = 0;
+  function attemptBoot() {
+    if (BOOTED) return;
+    if (D.hidden) { detectTimer = setTimeout(attemptBoot, 2500); return; }
+    detectTries++;
+    if (hasPlayerOnPage()) { boot(); return; }
+    var wait = detectTries <= 40 ? 1500 : 6000;
+    detectTimer = setTimeout(attemptBoot, wait);
+  }
+
+  if (!AUTO_START) boot();
+  else attemptBoot();
 
 })();
