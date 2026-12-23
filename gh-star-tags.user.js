@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GitHub 星标分类（标签管理）
 // @namespace    https://eta.local/gh-star-tags
-// @version      2.6.0
+// @version      2.6.1
 // @description  给 GitHub 星标仓库打标签分类；左侧垂直标签树（内联排序/反转、展开记忆）、常用入口（星标/复刻/我的仓库/开发者设置）、深浅色自适应、坚果云 WebDAV 同步｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        https://github.com/*
@@ -40,6 +40,7 @@
   if (ui.sortMode !== 'alpha' && ui.sortMode !== 'default') ui.sortMode = 'default';
   ui.sortRev = !!ui.sortRev;
   ui.sortOpen = !!ui.sortOpen;
+  if (ui.btnPos && (typeof ui.btnPos.x !== 'number' || typeof ui.btnPos.y !== 'number')) ui.btnPos = null;
   if (!Array.isArray(ui.expanded)) ui.expanded = [];
   if (typeof ui.lastPanel !== 'string') ui.lastPanel = 'manager';
 
@@ -250,6 +251,7 @@
 
   // ---------- 影子 DOM 容器 ----------
   var host = null, shadow = null;
+  var btnDragging = false;
 
   var CSS =
     ':host{--bg:#ffffff;--fg:#1f2328;--border:#d0d7de;--muted:#656d76;--hover:#f3f4f6;--accent:#0969da;' +
@@ -323,7 +325,8 @@
     '.sbar .empty{font-size:12px;color:var(--muted);padding:6px 8px}' +
     '.sbar-mask{position:fixed;inset:0;background:var(--mask);pointer-events:auto;z-index:2147483000;display:none}' +
     '.sbar-mask.open{display:block}' +
-    '.sbar-btn{position:fixed;left:0;top:42%;z-index:2147483002;pointer-events:auto;border-radius:0 999px 999px 0;padding:10px 8px 10px 6px;font-size:13px;border:1px solid var(--border);border-left:0;background:var(--bg);color:var(--fg);box-shadow:0 2px 8px rgba(0,0,0,.15);cursor:pointer}' +
+    '.sbar-btn{position:fixed;left:0;top:42%;z-index:2147483002;pointer-events:auto;border-radius:0 999px 999px 0;padding:10px 8px 10px 6px;font-size:13px;border:1px solid var(--border);border-left:0;background:var(--bg);color:var(--fg);box-shadow:0 2px 8px rgba(0,0,0,.15);cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}' +
+    '.sbar-btn.dragging{cursor:grabbing;opacity:.85}' +
     '.fab{position:fixed;right:14px;bottom:14px;z-index:2147483002;pointer-events:auto;font-size:12px;padding:8px 14px;border-radius:999px;border:1px solid #1f2328;background:#1f2328;color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.35);cursor:pointer}' +
     '@media (prefers-color-scheme: dark){.fab{background:#e6edf3;color:#0d1117;border-color:#e6edf3}}' +
     '.repo-tagbtn{position:fixed;right:14px;bottom:56px;z-index:2147483002;pointer-events:auto;font-size:12px;padding:8px 12px;border-radius:999px;border:1px solid var(--btn-bd);background:var(--btn-bg);color:var(--fg);box-shadow:0 2px 8px rgba(0,0,0,.2);cursor:pointer;max-width:46vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
@@ -365,8 +368,10 @@
     var sbarTree = shadow.querySelector('#sbar-tree');
 
     shadow.querySelector('#sbar-btn').addEventListener('click', function () {
+      if (btnDragging) return;
       if (sbar.classList.contains('open')) closeSidebar(); else openSidebar();
     });
+    bindBtnDrag();
     shadow.querySelector('#sbar-close').addEventListener('click', closeSidebar);
     sbarMask.addEventListener('click', closeSidebar);
     shadow.querySelector('#sbar-sort').addEventListener('click', function () {
@@ -483,6 +488,76 @@
         : '<div class="kids" data-i="' + i + '"></div>';
       return row + kids;
     }).join('');
+  }
+
+  // ---------- 左侧把手拖动（上下 / 左右任意移动） ----------
+  function vw() { return window.innerWidth || (document.documentElement && document.documentElement.clientWidth) || 360; }
+  function vh() { return window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 640; }
+
+  function applyBtnPos() {
+    if (!shadow) return;
+    var b = shadow.querySelector('#sbar-btn');
+    if (!b) return;
+    var pos = ui.btnPos;
+    if (!pos) { b.style.left = ''; b.style.top = ''; return; }
+    var w = vw(), h = vh();
+    var bw = b.offsetWidth || 34, bh = b.offsetHeight || 40;
+    var x = Math.max(0, Math.min(w - bw, pos.x * w));
+    var y = Math.max(0, Math.min(h - bh, pos.y * h));
+    b.style.left = Math.round(x) + 'px';
+    b.style.top = Math.round(y) + 'px';
+  }
+
+  function bindBtnDrag() {
+    if (!shadow) return;
+    var b = shadow.querySelector('#sbar-btn');
+    if (!b || b.getAttribute('data-drag') === '1') return;
+    b.setAttribute('data-drag', '1');
+    var moved = false, startX = 0, startY = 0, startLeft = 0, startTop = 0, pid = null;
+
+    function onDown(e) {
+      if (e.button !== undefined && e.button !== 0) return;
+      var r = b.getBoundingClientRect();
+      startX = e.clientX; startY = e.clientY;
+      startLeft = r.left; startTop = r.top;
+      moved = false; pid = e.pointerId;
+      try { b.setPointerCapture(pid); } catch (err) {}
+      b.classList.add('dragging');
+    }
+
+    function onMove(e) {
+      if (pid === null || e.pointerId !== pid) return;
+      var dx = e.clientX - startX, dy = e.clientY - startY;
+      if (!moved && Math.abs(dx) + Math.abs(dy) < 6) return;
+      moved = true;
+      var w = vw(), h = vh();
+      var bw = b.offsetWidth || 34, bh = b.offsetHeight || 40;
+      var nx = Math.max(0, Math.min(w - bw, startLeft + dx));
+      var ny = Math.max(0, Math.min(h - bh, startTop + dy));
+      b.style.left = Math.round(nx) + 'px';
+      b.style.top = Math.round(ny) + 'px';
+      if (e.cancelable) e.preventDefault();
+    }
+
+    function onUp(e) {
+      if (pid === null) return;
+      if (e && e.pointerId !== undefined && e.pointerId !== pid) return;
+      try { b.releasePointerCapture(pid); } catch (err) {}
+      pid = null;
+      b.classList.remove('dragging');
+      if (moved) {
+        var r = b.getBoundingClientRect();
+        ui.btnPos = { x: r.left / vw(), y: r.top / vh() };
+        saveUi();
+        btnDragging = true;
+        setTimeout(function () { btnDragging = false; }, 80);
+      }
+    }
+
+    b.addEventListener('pointerdown', onDown);
+    b.addEventListener('pointermove', onMove);
+    b.addEventListener('pointerup', onUp);
+    b.addEventListener('pointercancel', onUp);
   }
 
   // ---------- 常用入口（星标 / 复刻 / 我的仓库 / 开发者设置） ----------
@@ -686,6 +761,10 @@
 
           '<div class="muted">右下角「🏷 星标分类」按钮的显示/隐藏，用侧栏底部「🏷 管理」开关控制。</div>' +
 
+          '<div class="sec-title">界面</div>' +
+          '<div class="row" style="flex-wrap:wrap"><button id="reset-pos">重置左侧把手位置</button></div>' +
+          '<div class="muted">左侧的 🏷 把手可以上下/左右拖动，位置会自动记住。</div>' +
+
           '<div class="sec-title">备份</div>' +
           '<div class="row" style="flex-wrap:wrap"><button id="exp">导出 JSON</button><button id="imp">导入 JSON</button></div>' +
 
@@ -728,6 +807,13 @@
         ui.lastPanel = 'manager';
         saveUi();
         closeModal();
+      });
+
+      panel.querySelector('#reset-pos').addEventListener('click', function () {
+        ui.btnPos = null;
+        saveUi();
+        applyBtnPos();
+        toast('已重置把手位置');
       });
 
       panel.querySelector('#exp').addEventListener('click', function () {
@@ -923,6 +1009,7 @@
       mb.classList.toggle('on', ui.fab);
       mb.textContent = ui.fab ? '🏷 管理：开' : '🏷 管理：关';
     }
+    applyBtnPos();
   }
 
   function tick() {
@@ -940,6 +1027,8 @@
     lastPath = location.pathname;
     tick();
   }
+  window.addEventListener('resize', function () { applyBtnPos(); });
+  window.addEventListener('orientationchange', function () { setTimeout(applyBtnPos, 300); });
   document.addEventListener('turbo:load', onRoute);
   document.addEventListener('pjax:end', onRoute);
   window.addEventListener('popstate', onRoute);
