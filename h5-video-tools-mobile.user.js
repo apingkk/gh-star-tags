@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         H5 视频工具箱（手机版）
 // @namespace    https://eta.local/h5-video-tools-mobile
-// @version      3.2.0
-// @description  手机浏览器视频增强：接管站点播放器（MacCMS player_aaaa 直链 + hls.js）换成自带播放界面与选集、播放器手势（双击播放暂停 / 左右滑动调进度 / 上下滑动调亮度与音量 / 长按 2x / 双指缩放）、更多面板（下载 / 复制链接 / 画面比例 / 画中画）、倍速与进度记忆、媒体地址提取与下载；支持 iframe 与 Shadow DOM 里的视频；站点启用/排除可配置｜AI 生成的自用脚本
+// @version      3.3.0
+// @description  手机浏览器视频增强：接管站点播放器（MacCMS player_aaaa 直链 + hls.js）换成自带播放界面与选集、播放器手势（双击播放暂停 / 左右滑动调进度 / 上下滑动调亮度与音量 / 长按 2x / 双指缩放）、更多面板（下载 / 复制链接 / 画面比例 / 画中画）、倍速与进度记忆、媒体地址提取与下载；支持 iframe 与 Shadow DOM 里的视频；MSE/DRM 站点走控件接管；站点启用/排除可配置｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        *://*/*
 // @run-at       document-start
@@ -1525,6 +1525,114 @@
     playerEl.style.height = Math.round(r.height) + 'px';
   }
 
+  /* ---- 控件接管（adopt）：站点 video 是 blob:/MSE 流（常带 DRM），拿不到直链，
+        就把站点自己的 <video> 搬进我们的播放器容器，隐藏站点播放器 UI，用我们的控件和手势 ---- */
+  var adopt = null, adoptKey = '';
+
+  function isMseVideo(v) {
+    try {
+      var src = v.currentSrc || v.src || '';
+      if (src.indexOf('blob:') === 0) return true;
+      var ms = v.srcObject;
+      return !!(ms && (typeof MediaSource !== 'undefined' && (ms instanceof MediaSource)));
+    } catch (e) { return false; }
+  }
+
+  function startAdopt() {
+    if (!ensureHost()) return;
+    if (adopt || pl.open) return;
+    var v = video;
+    if (!v) return;
+    var stage = null;
+    try { stage = findSiteStage() || findStage(v); } catch (e) {}
+    if (!stage || stage === D.body || stage === D.documentElement) return;
+    // 收紧舞台：取「刚好包住 video 的最小祖先」，避免把整块页面都 visibility:hidden
+    try {
+      var vr = v.getBoundingClientRect();
+      var va = vr && vr.width ? vr.width * vr.height : 0;
+      if (va > 0) {
+        var best = null, bestArea = Infinity;
+        var p1 = v.parentElement, guard = 0;
+        while (p1 && p1 !== D.body && p1 !== D.documentElement && guard++ < 12) {
+          var r1 = p1.getBoundingClientRect();
+          var a1 = Math.max(1, r1.width * r1.height);
+          if (a1 >= va * 0.9 && a1 < bestArea) { bestArea = a1; best = p1; }
+          p1 = p1.parentElement;
+        }
+        if (best) stage = best;
+      }
+    } catch (e) {}
+
+    var wasPaused = true;
+    try { wasPaused = v.paused; } catch (e) {}
+
+    adopt = { el: v, parent: v.parentNode, next: v.nextSibling, own: plVideo, prevStyle: v.getAttribute('style') || '' };
+    try {
+      v.classList.add('h5mt-pl-video');
+      v.classList.remove('h5mt-kept');
+      ['position:absolute|important', 'inset:0|important', 'width:100%|important', 'height:100%|important',
+       'object-fit:contain|important', 'max-width:none|important', 'max-height:none|important',
+       'transform:none|important', 'background:#000|important', 'z-index:1|important'].forEach(function (kv) {
+        var parts = kv.split('|');
+        var pair = parts[0].split(':');
+        v.style.setProperty(pair[0], pair[1], parts[1]);
+      });
+      playerEl.insertBefore(v, playerEl.firstChild);
+    } catch (e) { adopt = null; return; }
+
+    if (adopt.own) adopt.own.style.display = 'none';
+    plVideo = v;
+
+    take.active = true;
+    take.stage = stage;
+    take.adopt = true;
+    try { stage.classList.add('h5mt-taken'); } catch (e) {}
+
+    pl.open = true;
+    pl.url = '';
+    pl.pa = null;
+    adoptKey = progressKey();
+    activeKey = adoptKey;
+    pendingResume = null;
+    playerEl.hidden = false;
+    playerEl.classList.add('h5mt-anchored');
+    closeMore();
+    playerEl.style.visibility = '';
+    setAspect(cfg.aspect || 'contain');
+    var tEl = qs('.h5mt-pl-title', playerEl);
+    if (tEl) tEl.textContent = (D.title || '播放中').replace(/\s*\|.*$/, '') + ' · 控件接管';
+    var epsBox = qs('.h5mt-pl-eps', playerEl);
+    if (epsBox) epsBox.hidden = true;
+    pl.eps = [];
+    pl.cur = -1;
+    refreshEpsUi();
+    if (reopenEl) reopenEl.hidden = true;
+    anchorPlayer();
+    showPlayerUi();
+    updatePlayerUi();
+    if (!wasPaused) {
+      try { if (v.paused) { var pr = v.play(); if (pr && pr.catch) pr.catch(function () {}); } } catch (e) {}
+    }
+    toast('已接管控件（站点为 MSE/DRM 流，无法换源，只能换控件）');
+  }
+
+  function stopAdopt() {
+    if (!adopt) return;
+    var a = adopt;
+    adopt = null;
+    try { a.el.classList.remove('h5mt-pl-video'); } catch (e) {}
+    try { if (a.prevStyle) a.el.setAttribute('style', a.prevStyle); else a.el.removeAttribute('style'); } catch (e) {}
+    try {
+      if (a.parent) {
+        var ref = (a.next && a.next.parentNode === a.parent) ? a.next : null;
+        a.parent.insertBefore(a.el, ref);
+      }
+    } catch (e) {}
+    plVideo = a.own || plVideo;
+    if (a.own) a.own.style.display = '';
+    take.adopt = false;
+  }
+
   function startTakeover(pa, stage) {
     if (!ensureHost()) return;
     pa = pa || macInfo();
@@ -1549,6 +1657,7 @@
   function stopTakeover() {
     take.active = false;
     take.dismissed = true;
+    if (take.adopt) { try { stopAdopt(); } catch (e) {} take.adopt = false; }
     if (take.stage) {
       try { take.stage.classList.remove('h5mt-taken'); } catch (e) {}
       try {
@@ -1576,6 +1685,14 @@
 
   var autoDirectDone = false, autoSniffDone = false, autoSniffTries = 0;
   var SNIFF_PICK_RE = /\.(m3u8|mp4|webm|mov|m4v)(?:$|\?)/i;
+  // 内置播放器真正能放的直接地址（.mpd 需要 dash.js 且多数带 DRM，排除）
+  var PLAYABLE_PICK_RE = /\.(m3u8|mp4|m4v|webm|mov|flv|ts|m2ts)(?:$|\?|#)/i;
+  function pickPlayableMedia() {
+    for (var i = 0; i < mediaList.length; i++) {
+      if (PLAYABLE_PICK_RE.test(mediaList[i].url)) return mediaList[i];
+    }
+    return null;
+  }
 
   function mediaNameOf(u) {
     try {
@@ -1620,10 +1737,14 @@
     if (pl.open || take.active || take.dismissed) return;
     if (!cfg.takeover) return;
     var pa = getPagePa();
-    if (!pa || !pa.url) return;
-    var stage = findSiteStage();
-    if (!stage) return;
-    startTakeover(pa, stage);
+    if (pa && pa.url) {
+      var stage = findSiteStage();
+      if (!stage) return;
+      startTakeover(pa, stage);
+      return;
+    }
+    // 没有 MacCMS 直链：页面是我们认得的 <video> 且是 MSE/DRM 流 ⇒ 控件接管
+    if (SITE === 'generic' && video && isMseVideo(video)) startAdopt();
   }
 
   function openPlayer(url, title, anchored) {
@@ -1654,12 +1775,16 @@
     try {
       if (D.fullscreenElement && D.fullscreenElement === playerEl && D.exitFullscreen) D.exitFullscreen();
     } catch (e) {}
-    destroyHls();
-    if (plVideo) {
-      try { plVideo.pause(); } catch (e) {}
-      try { plVideo.removeAttribute('src'); plVideo.load(); } catch (e) {}
-      plVideo.style.removeProperty('filter');
-      plVideo.style.removeProperty('transform');
+    if (adopt) {
+      stopAdopt();
+    } else {
+      destroyHls();
+      if (plVideo) {
+        try { plVideo.pause(); } catch (e) {}
+        try { plVideo.removeAttribute('src'); plVideo.load(); } catch (e) {}
+        plVideo.style.removeProperty('filter');
+        plVideo.style.removeProperty('transform');
+      }
     }
     if (playerEl) {
       playerEl.hidden = true;
@@ -1695,11 +1820,13 @@
     }
     collectResourceEntries();
     collectSiteMedia();
-    if (mediaList.length) {
+    var pick = pickPlayableMedia();
+    if (pick) {
       setEpisodes([]);
-      openPlayer(mediaList[0].url, mediaList[0].label);
+      openPlayer(pick.url, pick.label);
       return;
     }
+    if (mediaList.length) return toast('只检测到 DASH 清单(manifest.mpd)等不可播地址，内置播放器无法播放');
     toast('没找到可直链播放的地址');
   }
   function switchEpisode(i) {
@@ -2595,7 +2722,19 @@
 
   function tickFast() {
     try {
-      if (pl.open) { updatePlayerUi(); anchorPlayer(); return; }
+      if (pl.open) {
+        if (adopt) {
+          if (!adopt.el || !adopt.el.isConnected) {
+            // 站点换集后把 video 重建了：退出当前接管并允许下一次 tick 自动重新接管新 video
+            closePlayer();
+            take.dismissed = false;
+            if (reopenEl) reopenEl.hidden = true;
+            return;
+          }
+          if (plVideo && !plVideo.paused) saveProgress(false);
+        }
+        updatePlayerUi(); anchorPlayer(); return;
+      }
       if (!video || !cfg.skin || !skinEl || !host) { hideSkin(); return; }
       var r = topRect(video);
       if (!r || r.width < 160 || r.height < 90 || r.bottom < 24 || r.top > innerHeight - 24) {
