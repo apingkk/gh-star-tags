@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         H5 视频工具箱（手机版）
 // @namespace    https://eta.local/h5-video-tools-mobile
-// @version      2.1.0
-// @description  手机浏览器视频增强：内置播放器（hls.js，自动识别 MacCMS 的 player_aaaa 与选集）、悬浮球面板、视频悬浮控制条、双击手势、网页全屏旋转、倍速记忆、画中画、截图、缩放裁剪、媒体地址提取与下载；播放进度记忆、控制条自动隐藏；支持 iframe 与 Shadow DOM 里的视频；站点启用/排除可配置｜AI 生成的自用脚本
+// @version      2.2.0
+// @description  手机浏览器视频增强：播放器内控制条取代原生控件（贴视频底部，左播放/进度/时间，右倍速/全屏/更多）、内置播放器（hls.js，自动识别 MacCMS 的 player_aaaa 与选集）、点击切换控件显隐、双击手势、网页全屏旋转、倍速与进度记忆、画中画、截图、缩放裁剪、媒体地址提取与下载；支持 iframe 与 Shadow DOM 里的视频；站点启用/排除可配置｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        *://*/*
 // @run-at       document-start
@@ -38,12 +38,19 @@
     return s;
   }
   function loadCfg() {
-    var c = GM_getValue('h5mt_cfg_v1', null);
-    if (!c || typeof c !== 'object') c = {};
+    var c = GM_getValue('h5mt_cfg_v2', null);
+    var migrated = false;
+    if (!c || typeof c !== 'object') {
+      var old = GM_getValue('h5mt_cfg_v1', null);
+      c = (old && typeof old === 'object') ? old : null;
+      migrated = true;
+    }
+    if (!c) c = {};
+    if (migrated) c.ball = false; // v2 默认改用播放器内控制条，不再默认显示悬浮球
     if (!Array.isArray(c.allow)) c.allow = [];
     if (!Array.isArray(c.deny)) c.deny = [];
     if (typeof c.rate !== 'number' || !isFinite(c.rate) || c.rate <= 0) c.rate = 1;
-    if (typeof c.ball !== 'boolean') c.ball = true;
+    if (typeof c.ball !== 'boolean') c.ball = false;
     if (typeof c.gesture !== 'boolean') c.gesture = true;
     if (typeof c.crop !== 'boolean') c.crop = false;
     if (typeof c.skin !== 'boolean') c.skin = true;
@@ -53,7 +60,12 @@
     return c;
   }
   var cfg = loadCfg();
-  function saveCfg() { GM_setValue('h5mt_cfg_v1', cfg); }
+  function saveCfg() { GM_setValue('h5mt_cfg_v2', cfg); }
+  (function initCfgOnce() {
+    try {
+      if (!GM_getValue('h5mt_cfg_v2', null)) saveCfg();
+    } catch (e) {}
+  })();
 
   function inList(host, list) {
     for (var i = 0; i < list.length; i++) {
@@ -306,7 +318,13 @@
       if (webFS) exitWebFS();
       resetZoom();
       applyRate();
-      if (video) bindGestures(video);
+      if (video) {
+        bindGestures(video);
+        hideNativeControls();
+        showSkin(true);
+      } else {
+        hideSkin();
+      }
     }
     return video;
   }
@@ -432,6 +450,67 @@
   }
   function applyCrop() { D.documentElement.classList.toggle('h5mt-crop', !!cfg.crop); }
 
+  /* ================== 顶层坐标（原始视频可能在同源 iframe 里） ================== */
+
+  function topElement(el) {
+    var doc = el && el.ownerDocument, guard = 0;
+    while (doc && doc !== D && guard++ < 5) {
+      var w = doc.defaultView, fe = null;
+      try { fe = w && w.frameElement; } catch (e) {}
+      if (!fe) break;
+      el = fe;
+      doc = el.ownerDocument;
+    }
+    return el;
+  }
+  function topRect(v) {
+    var r;
+    try { r = v.getBoundingClientRect(); } catch (e) { return null; }
+    var left = r.left, top = r.top;
+    var doc = v.ownerDocument, guard = 0;
+    while (doc && doc !== D && guard++ < 5) {
+      var w = doc.defaultView, fe = null;
+      try { fe = w && w.frameElement; } catch (e) {}
+      if (!fe) break;
+      var fr = fe.getBoundingClientRect();
+      left += fr.left;
+      top += fr.top;
+      doc = fe.ownerDocument;
+    }
+    return {
+      left: left, top: top, width: r.width, height: r.height,
+      right: left + r.width, bottom: top + r.height
+    };
+  }
+
+  /* 播放器内控制条：隐藏原生控件（给通用站点 / 抖音换上我们自己的控件） */
+  var NOC_CSS = [
+    'video::-webkit-media-controls{display:none !important}',
+    '.xgplayer-controls,.xgplayer-control-bar,.xgplayer-range,.xgplayer-loading{display:none !important}',
+    '.dplayer-controller,.dplayer-icons,.dplayer-bar-wrap{display:none !important}',
+    '.video-js .vjs-control-bar,.vjs-control-bar{display:none !important}',
+    '.art-video-player .art-controls,.art-video-player .art-bottom{display:none !important}',
+    '.jw-controls,.plyr__controls,.txp-controls,.iqp-control{display:none !important}'
+  ].join('\n');
+
+  function replaceNativeOn() { return SITE === 'generic' || SITE === 'douyin'; }
+  function nativeBarOffset() { return SITE === 'bilibili' ? 46 : SITE === 'youtube' ? 56 : 0; }
+
+  function hideNativeControls() {
+    if (!replaceNativeOn() || !video) return;
+    try { if (video.controls) video.controls = false; } catch (e) {}
+    try {
+      var doc = video.ownerDocument || D;
+      if (doc && !doc.getElementById('h5mt-noc-css')) {
+        var st = doc.createElement('style');
+        st.id = 'h5mt-noc-css';
+        st.textContent = NOC_CSS;
+        (doc.head || doc.documentElement).appendChild(st);
+      }
+      D.documentElement.classList.add('h5mt-replace');
+    } catch (e) {}
+  }
+
   /* ================== 网页全屏（原生视频用） ================== */
 
   var STAGE_SEL = [
@@ -443,13 +522,14 @@
   ];
 
   function findStage(v) {
+    var tv = topElement(v);
     for (var i = 0; i < STAGE_SEL.length; i++) {
       var e;
       try { e = D.querySelector(STAGE_SEL[i]); } catch (err) { e = null; }
-      if (e && e.contains(v)) return e;
+      if (e && e.contains(tv)) return e;
     }
-    var el = v, p = v.parentElement;
-    var w0 = v.clientWidth, h0 = v.clientHeight;
+    var el = tv, p = tv.parentElement;
+    var w0 = tv.clientWidth, h0 = tv.clientHeight;
     while (p && p !== D.body && p !== D.documentElement) {
       if (Math.abs(p.clientWidth - w0) < 8 && Math.abs(p.clientHeight - h0) < 8) {
         el = p; p = p.parentElement;
@@ -560,6 +640,10 @@
     v.addEventListener('touchmove', onTouchMove, { capture: true, passive: false });
     v.addEventListener('touchend', onTouchEnd, { capture: true, passive: false });
     v.addEventListener('touchcancel', onTouchCancel, { capture: true, passive: true });
+    v.addEventListener('play', function () { if (video === v && !pl.open) showSkin(true); });
+    v.addEventListener('pause', function () { if (video === v && !pl.open) showSkin(false); });
+    v.addEventListener('seeking', function () { if (video === v && !pl.open) showSkin(true); });
+    v.addEventListener('ended', function () { if (video === v && !pl.open) showSkin(false); });
   }
   function onTouchStart(e) {
     if (!cfg.gesture) return;
@@ -579,13 +663,16 @@
     panY = pinch.py + dy;
     applyZoom();
   }
+  var tapTimer = 0;
   function onTouchEnd(e) {
     if (e.touches.length === 0) pinch = null;
-    if (!cfg.gesture) return;
     if (e.touches.length !== 0 || e.changedTouches.length !== 1) return;
     var t = e.changedTouches[0], now = Date.now();
-    if (now - lastTap < 320 && Math.abs(t.clientX - lastTapX) < 48 && Math.abs(t.clientY - lastTapY) < 48) {
+    var isDouble = now - lastTap < 320 && Math.abs(t.clientX - lastTapX) < 48 && Math.abs(t.clientY - lastTapY) < 48;
+    if (isDouble) {
+      clearTimeout(tapTimer);
       lastTap = 0;
+      if (!cfg.gesture) return;
       if (SITE === 'youtube' || SITE === 'douyin') return; // 交给站点原生双击
       e.preventDefault();
       e.stopPropagation();
@@ -594,6 +681,8 @@
       lastTap = now;
       lastTapX = t.clientX;
       lastTapY = t.clientY;
+      clearTimeout(tapTimer);
+      tapTimer = setTimeout(toggleSkinByTap, 260); // 单击：显示/隐藏控制条
     }
   }
   function onTouchCancel() { pinch = null; }
@@ -1038,15 +1127,18 @@
     font: 13px system-ui, sans-serif; opacity: 0; transition: opacity .18s; pointer-events: none;
     z-index: 2147483647; white-space: nowrap; }
 
-  /* 悬浮控制条（贴视频底边） */
-  .h5mt-skin { position: fixed; display: none; align-items: center; gap: 4px; height: 40px;
-    padding: 4px 6px; border-radius: 10px; background: rgba(0,0,0,.55); color: #fff;
-    font: 12px system-ui, sans-serif; z-index: 2147483645; }
-  .h5mt-skin button { min-height: 30px !important; height: 30px; padding: 0 7px !important; flex: 0 0 auto !important;
+  /* 播放器内控制条（贴视频底边，取代原生控件） */
+  .h5mt-skin { position: fixed; display: none; flex-direction: column; justify-content: flex-end;
+    background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,.72)); color: #fff;
+    font: 12px system-ui, sans-serif; z-index: 2147483645;
+    padding: 26px 4px 4px; box-sizing: border-box; }
+  .h5mt-skin-bar { display: flex; align-items: center; gap: 4px; height: 38px; }
+  .h5mt-skin button { min-height: 32px !important; height: 32px; padding: 0 6px !important; flex: 0 0 auto !important;
     border-radius: 6px !important; border: none !important; background: rgba(255,255,255,.16) !important;
-    color: #fff !important; font-size: 13px !important; }
-  .h5mt-skin-time { font-size: 11px; flex: 0 0 auto; min-width: 36px; text-align: center; }
-  .h5mt-skin-seek { flex: 1 1 auto !important; min-width: 30px; min-height: 0 !important; height: 22px; padding: 0 !important;
+    color: #fff !important; font-size: 13px !important; line-height: 1 !important; }
+  .h5mt-skin-time, .h5mt-skin-dur { font-size: 11px; flex: 0 0 auto; min-width: 32px; text-align: center;
+    font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .h5mt-skin-seek { flex: 1 1 auto !important; min-width: 40px; min-height: 0 !important; height: 22px; padding: 0 !important;
     border: none !important; background: transparent !important; accent-color: #4ea1ff; }
 
   /* 内置播放器 */
@@ -1131,13 +1223,15 @@
     skinEl = D.createElement('div');
     skinEl.className = 'h5mt-skin';
     skinEl.innerHTML =
-      '<button data-act="toggle">▶</button>' +
-      '<span class="h5mt-skin-time">0:00</span>' +
-      '<input class="h5mt-skin-seek" type="range" min="0" max="1000" value="0">' +
-      '<button data-act="rw">−5</button>' +
-      '<button data-act="ff">+5</button>' +
-      '<button data-act="skin-rate">1.0x</button>' +
-      '<button data-act="full">⛶</button>';
+      '<div class="h5mt-skin-bar">' +
+        '<button data-act="toggle">▶</button>' +
+        '<span class="h5mt-skin-time">0:00</span>' +
+        '<input class="h5mt-skin-seek" type="range" min="0" max="1000" value="0">' +
+        '<span class="h5mt-skin-dur">0:00</span>' +
+        '<button data-act="skin-rate">1.0x</button>' +
+        '<button data-act="full">⛶</button>' +
+        '<button data-act="more">⋯</button>' +
+      '</div>';
     sh.appendChild(skinEl);
 
     panelEl = D.createElement('div');
@@ -1199,6 +1293,7 @@
   function bindBall() {
     var sx = 0, sy = 0, ox = 0, oy = 0, dragging = false, moved = false;
     ballEl.addEventListener('pointerdown', function (e) {
+      e.stopPropagation();
       dragging = true; moved = false;
       var r = ballEl.getBoundingClientRect();
       ox = r.left; oy = r.top; sx = e.clientX; sy = e.clientY;
@@ -1217,7 +1312,9 @@
       ballEl.style.right = 'auto';
       ballEl.style.bottom = 'auto';
     });
-    ballEl.addEventListener('pointerup', function () {
+    ballEl.addEventListener('pointerup', function (e) {
+      e.stopPropagation();
+      e.preventDefault();
       if (!dragging) return;
       dragging = false;
       if (moved) {
@@ -1234,7 +1331,10 @@
     panelEl.style.display = 'flex';
     renderPanel();
   }
-  function closePanel() { if (panelEl) panelEl.style.display = 'none'; }
+  function closePanel() {
+    if (panelEl) panelEl.style.display = 'none';
+    if (video && !video.paused) scheduleSkinHide();
+  }
   function refreshDynamic() {
     if (panelEl && panelEl.style.display !== 'none') renderPanel();
   }
@@ -1336,6 +1436,7 @@
     if (!act) return;
     if (e.target !== plVideo) e.preventDefault();
     if (pl.open) showPlayerUi();
+    else if (skinVisible) scheduleSkinHide();
     doAct(act, t);
   }
 
@@ -1472,6 +1573,7 @@
         break;
       }
       case 'skin-rate': cycleRate(); break;
+      case 'more': openPanel(); break;
     }
   }
 
@@ -1498,32 +1600,69 @@
 
   /* ================== 轮询 ================== */
 
+  var skinVisible = false, skinHideTimer = 0;
+
+  function showSkin(autoHide) {
+    if (!cfg.skin || !skinEl) return;
+    skinVisible = true;
+    if (skinEl.style.display !== 'block') skinEl.style.display = 'block';
+    clearTimeout(skinHideTimer);
+    if (autoHide !== false) {
+      skinHideTimer = setTimeout(function () {
+        if (video && !video.paused) hideSkin();
+      }, 3200);
+    }
+  }
+  function hideSkin() {
+    skinVisible = false;
+    clearTimeout(skinHideTimer);
+    if (skinEl && skinEl.style.display !== 'none') skinEl.style.display = 'none';
+  }
+  function scheduleSkinHide() {
+    clearTimeout(skinHideTimer);
+    if (!skinVisible) return;
+    skinHideTimer = setTimeout(function () { if (video && !video.paused) hideSkin(); }, 3200);
+  }
+  function toggleSkinByTap() {
+    if (!cfg.skin || pl.open || !video) return;
+    if (skinVisible) hideSkin(); else showSkin(true);
+  }
+
   function tickFast() {
     try {
       if (pl.open) { updatePlayerUi(); return; }
       if (!video || !cfg.skin || !skinEl || !host) { hideSkin(); return; }
-      var r = video.getBoundingClientRect();
-      if (r.width < 160 || r.height < 90 || r.bottom < 20 || r.top > innerHeight - 20) { hideSkin(); return; }
+      var r = topRect(video);
+      if (!r || r.width < 160 || r.height < 90 || r.bottom < 24 || r.top > innerHeight - 24) {
+        if (skinVisible) hideSkin();
+        return;
+      }
+      if (!skinVisible) return;
       showSkinAt(r);
       updateSkinUi();
     } catch (e) {}
   }
-  function hideSkin() { if (skinEl && skinEl.style.display !== 'none') skinEl.style.display = 'none'; }
   function showSkinAt(r) {
-    if (skinEl.style.display !== 'flex') skinEl.style.display = 'flex';
-    var h = 40;
-    var left = Math.max(2, Math.round(r.left));
-    var width = Math.max(120, Math.round(r.width) - 4);
-    var top = Math.round(Math.min(innerHeight - h - 4, Math.max(4, r.bottom - h - 2)));
+    var off = nativeBarOffset(); // B站 / YouTube 保留原生控件，我们的条贴在它们上方
+    var h = 68;
+    var left = Math.max(0, Math.round(r.left));
+    var width = Math.max(160, Math.round(r.width));
+    var bottom = Math.min(innerHeight, Math.round(r.bottom)) - off;
+    if (webFS && rotated) { left = 0; width = Math.max(160, innerWidth); bottom = innerHeight; }
+    var top = Math.round(bottom - h);
+    if (top < 0) top = 0;
     skinEl.style.left = left + 'px';
     skinEl.style.top = top + 'px';
     skinEl.style.width = width + 'px';
+    skinEl.style.height = h + 'px';
   }
   function updateSkinUi() {
     if (!video || !skinEl) return;
     var d = video.duration, t = video.currentTime;
     var tEl = qs('.h5mt-skin-time', skinEl);
     if (tEl) tEl.textContent = fmtTime(t);
+    var dEl = qs('.h5mt-skin-dur', skinEl);
+    if (dEl) dEl.textContent = isFinite(d) ? fmtTime(d) : '--:--';
     var seek = qs('.h5mt-skin-seek', skinEl);
     if (seek && Date.now() > skinSeekLock) {
       seek.value = isFinite(d) && d > 0 ? Math.round(t / d * 1000) : 0;
@@ -1540,6 +1679,9 @@
     ensureHost();
     if (pl.open) return;
     pickVideo();
+    if (video && replaceNativeOn()) {
+      try { if (video.controls) video.controls = false; } catch (e) {}
+    }
   }
 
   setInterval(tick, 900);
