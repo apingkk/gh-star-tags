@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         H5 视频工具箱（手机版）
 // @namespace    https://eta.local/h5-video-tools-mobile
-// @version      3.7.0
+// @version      3.8.0
 // @description  手机浏览器视频增强：接管站点播放器（MacCMS player_aaaa 直链 + hls.js）换成自带播放界面与选集、播放器手势（双击播放暂停 / 左右滑动调进度 / 上下滑动调亮度与音量 / 长按 2x / 双指缩放）、更多面板（下载 / 复制链接 / 画面比例 / 画中画）、倍速与进度记忆、媒体地址提取与下载；支持 iframe 与 Shadow DOM 里的视频；MSE/DRM 站点走控件接管；站点启用/排除可配置｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        *://*/*
@@ -1490,14 +1490,31 @@
   }
 
   var qBtnChecked = 0;
+  function currentResLabel() {
+    var h = 0;
+    try {
+      if (pl.hls && pl.hls.levels && pl.hls.levels.length) {
+        var idx = pl.hls.currentLevel >= 0 ? pl.hls.currentLevel : pl.hls.loadLevel;
+        var lv = pl.hls.levels[idx >= 0 ? idx : 0] || {};
+        h = lv.height || (lv.attrs && lv.attrs.RESOLUTION ? parseInt(String(lv.attrs.RESOLUTION).split('x')[1], 10) : 0) || 0;
+      }
+    } catch (e) {}
+    if (!h && plVideo && plVideo.videoHeight) h = plVideo.videoHeight;
+    return h ? (h + 'P') : '';
+  }
   function refreshQualityBtn() {
     var qb = playerEl && qs('[data-act="pl-quality"]', playerEl);
     if (!qb) return;
     var now = Date.now();
     if (now - qBtnChecked < 1500) return;
     qBtnChecked = now;
-    var has = (pl.hls && pl.hls.levels && pl.hls.levels.length > 1) || !!siteQualityBtn();
-    qb.hidden = !has;
+    var label = currentResLabel();
+    var hasOpts = (pl.hls && pl.hls.levels && pl.hls.levels.length > 1) || !!siteQualityBtn();
+    // 有清晰度选项或已知分辨率就显示；文字用当前分辨率（拿不到时回退 HD）
+    qb.hidden = !(hasOpts || label);
+    var txt = label || 'HD';
+    if (qb.textContent !== txt) qb.textContent = txt;
+    qb.setAttribute('title', hasOpts ? '清晰度（当前 ' + txt + '）' : ('当前分辨率 ' + txt));
   }
 
   var HLS_CDN = [
@@ -2280,7 +2297,8 @@
   .h5mt-pl-ctl button.h5mt-ico { width: 40px !important; min-width: 40px !important; padding: 0 !important;
     display: inline-flex !important; align-items: center !important; justify-content: center !important; }
   .h5mt-pl-ctl button.h5mt-ico svg { display: block; }
-  .h5mt-pl-ctl button.h5mt-ico[data-act="pl-quality"] { font-size: 12px !important; letter-spacing: -.02em; }
+  .h5mt-pl-ctl button.h5mt-ico[data-act="pl-quality"] { width: auto !important; min-width: 40px !important;
+    padding: 0 7px !important; font-size: 12px !important; letter-spacing: -.02em; }
   .h5mt-pl-seek { flex: 1 1 auto !important; min-width: 30px; min-height: 0 !important; height: 26px; padding: 0 !important;
     border: none !important; background: transparent !important; accent-color: #4ea1ff; }
   .h5mt-pl-eps { z-index: 4; position: fixed; inset: 0; background: rgba(12,12,14,.97);
