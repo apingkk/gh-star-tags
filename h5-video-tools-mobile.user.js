@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         H5 视频工具箱（手机版）
 // @namespace    https://eta.local/h5-video-tools-mobile
-// @version      3.6.0
+// @version      3.7.0
 // @description  手机浏览器视频增强：接管站点播放器（MacCMS player_aaaa 直链 + hls.js）换成自带播放界面与选集、播放器手势（双击播放暂停 / 左右滑动调进度 / 上下滑动调亮度与音量 / 长按 2x / 双指缩放）、更多面板（下载 / 复制链接 / 画面比例 / 画中画）、倍速与进度记忆、媒体地址提取与下载；支持 iframe 与 Shadow DOM 里的视频；MSE/DRM 站点走控件接管；站点启用/排除可配置｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        *://*/*
@@ -1240,8 +1240,6 @@
   var SHEET_MORE = '' +
     '<div class="h5mt-pl-more-hd"><span>更多</span><button data-act="pl-more-close">✕</button></div>' +
     '<div class="h5mt-mrow">' +
-      '<button data-act="pl-download">下载视频</button>' +
-      '<button data-act="pl-copylink">复制视频链接</button>' +
       '<button data-act="pl-info">当前视频信息</button>' +
     '</div>' +
     '<div class="h5mt-mrow"><span>画面比例</span></div>' +
@@ -1372,6 +1370,12 @@
     return '';
   }
 
+  function blobAddrOf() {
+    var v = plVideo || video;
+    if (!v) return '';
+    var cs = v.currentSrc || v.src || '';
+    return cs.indexOf('blob:') === 0 ? cs : '';
+  }
   function mediaAddrOf() {
     // 优先：内置播放器实际在播的地址（直链）
     var u = pl.url || '';
@@ -1469,12 +1473,16 @@
     var h = '<div class="h5mt-pl-more-hd"><span>当前视频信息</span><button data-act="pl-more-close">✕</button></div>';
     h += '<div class="h5mt-infolist">';
     for (var i = 0; i < rows.length; i++) {
-      var k = esc(rows[i][0]), val = esc(rows[i][1]);
-      h += '<div class="h5mt-inforow"><span class="k">' + k + '</span><span class="v">' + val + '</span></div>';
+      var k0 = rows[i][0], k = esc(k0), val = esc(rows[i][1]);
+      var copyAct = '';
+      if (k0 === '播放地址') copyAct = 'pl-copyaddr';
+      else if (k0 === 'blob 流地址') copyAct = 'pl-copyblob';
+      h += '<div class="h5mt-inforow"><span class="k">' + k + '</span><span class="v">' + val + '</span>' +
+        (copyAct ? '<button class="h5mt-infocopy" data-act="' + copyAct + '">复制</button>' : '') +
+        '</div>';
     }
     h += '</div>';
     h += '<div class="h5mt-mrow">' +
-      '<button data-act="pl-copyaddr">复制播放地址</button>' +
       '<button data-act="pl-copyinfo">复制全部信息</button>' +
       '<button data-act="pl-more-back">返回</button>' +
       '</div>';
@@ -2301,6 +2309,10 @@
     background: #202227; border-radius: 8px; padding: 7px 10px; }
   .h5mt-inforow .k { flex: 0 0 78px; color: #9aa0a6; }
   .h5mt-inforow .v { flex: 1 1 auto; color: #e9e9ea; word-break: break-all; }
+  .h5mt-inforow .h5mt-infocopy { flex: 0 0 auto !important; min-height: 30px !important; height: 30px;
+    padding: 0 10px !important; margin: 0 !important; font-size: 12px !important;
+    background: #2b5c9a !important; border: 1px solid #4ea1ff !important; border-radius: 6px !important;
+    color: #fff !important; align-self: flex-start; }
   .h5mt-pl-more button { flex: 0 0 auto !important; min-height: 36px !important; height: 36px; padding: 0 12px !important;
     background: #2a2d33 !important; border: 1px solid #3a3d44 !important; border-radius: 8px !important;
     color: #e9e9ea !important; font-size: 13px !important; }
@@ -2926,11 +2938,6 @@
         if (plVideo) { plVideo.muted = !plVideo.muted; updatePlayerUi(); }
         break;
       case 'pl-pip': togglePip(plVideo); break;
-      case 'pl-copylink': {
-        var cu = mediaAddrOf().url;
-        if (cu) { try { GM_setClipboard(cu, 'text'); } catch (e) {} toast('已复制视频链接'); }
-        break;
-      }
       case 'pl-info': openInfoSheet(); break;
       case 'pl-more-back': openMore(); break;
       case 'pl-copyaddr': {
@@ -2939,12 +2946,16 @@
         toast('已复制播放地址');
         break;
       }
+      case 'pl-copyblob': {
+        var cb = blobAddrOf();
+        if (!cb) return toast('没有 blob 流地址');
+        try { GM_setClipboard(cb, 'text'); } catch (e) {}
+        toast('已复制 blob 流地址');
+        break;
+      }
       case 'pl-copyinfo':
         try { GM_setClipboard(infoText(), 'text'); } catch (e) {}
         toast('已复制全部信息');
-        break;
-      case 'pl-download':
-        if (pl.url) downloadMedia({ url: pl.url, label: (D.title || 'video').replace(/\s+/g, '_') });
         break;
       case 'pl-eps': {
         var box = qs('.h5mt-pl-eps', playerEl);
