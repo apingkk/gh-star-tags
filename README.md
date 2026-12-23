@@ -162,7 +162,13 @@
 
 ### 功能
 
-面向手机触屏、完全不依赖键盘的视频增强。默认在 B站、YouTube、抖音、爱奇艺、优酷、芒果TV、腾讯视频、微博、AcFun、西瓜视频、头条、咪咕视频、虎牙、斗鱼、Twitch、TED、Vimeo 等站点启用；其它站点（如各种 MacCMS 影视站）可在面板或菜单里一键加入启用列表。
+面向手机触屏、完全不依赖键盘的视频增强。默认在 B站、YouTube、抖音、爱奇艺、优酷、芒果TV、腾讯视频、微博、AcFun、西瓜视频、头条、咪咕视频、虎牙、斗鱼、Twitch、TED、Vimeo、WeTV、Viu、myTV SUPER、TVBAnywhere、Netflix、Disney+、Prime Video、Max、Hulu、Dailymotion 等站点启用；其它站点（如各种 MacCMS 影视站）可在面板或菜单里一键加入启用列表。
+
+### 自动启用（未列入白名单的站点）
+
+未在白名单里的站点，脚本不再直接退出：挂上「在此站点启用」和「▶ 立即在此页启动 H5 视频工具箱」两个菜单后进入**轻量探测**（1.5 秒一次，页面隐藏时暂停），一旦发现页面存在播放器就自动启动工具箱 —— `<video>` 元素宽 ≥ 120 高 ≥ 60、常见播放器容器（DPlayer / ArtPlayer / video.js / xgplayer / plyr / jwplayer / shaka / MacCMS `.mac-player` 等），或 ID/class/src 带 `player`/`video`/`hls`/`dash` 的 16:9 iframe。自动启用后吐司提示「已自动启用 · 菜单/悬浮球可用」，不写盘（刷新后按同样规则自动判断）。
+
+> 注意：DRM（Widevine / PlayReady）保护的流媒体站点（如 myTV SUPER、Netflix）拿不到直链，不会走接管，只能用面板里的全屏、网页全屏、倍速、画中画等通用能力；截图、地址提取对这类站点无效。
 
 ### 直链自动播放（默认开启）
 
