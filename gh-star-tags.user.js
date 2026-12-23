@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         GitHub 星标分类（标签管理）
 // @namespace    https://eta.local/gh-star-tags
-// @version      2.1.1
-// @description  给 GitHub 星标仓库打标签分类；支持坚果云 WebDAV 同步（手动上传/下载/合并）｜AI 生成的自用脚本
+// @version      2.2.0
+// @description  给 GitHub 星标仓库打标签分类；左侧垂直标签树、点击展开仓库；支持坚果云 WebDAV 同步｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        https://github.com/*
 // @grant        GM_getValue
@@ -33,7 +33,10 @@
     lastSync: 0
   });
 
-  function save() { GM_setValue(KEY, state); }
+  function save() {
+    GM_setValue(KEY, state);
+    try { renderSidebar(); } catch (e) {}
+  }
   function saveCfg() { GM_setValue(SYNC_KEY, syncCfg); }
   function esc(s) {
     return String(s).replace(/[&<>"']/g, function (c) {
@@ -269,14 +272,107 @@
       '.muted{color:#656d76;font-size:12px}' +
       '.ok{color:#1a7f37}' +
       '.err{color:#cf222e}' +
-      '</style><div class="mask" style="display:none"><div class="panel"></div></div>';
+      '.sbar{position:fixed;left:0;top:0;bottom:0;width:248px;max-width:78vw;background:#fff;color:#1f2328;border-right:1px solid #d0d7de;box-shadow:2px 0 12px rgba(0,0,0,.12);display:flex;flex-direction:column;pointer-events:auto;transform:translateX(-102%);transition:transform .18s ease;z-index:2147483001;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}' +
+      '.sbar.open{transform:none}' +
+      '.sbar-hd{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid #d0d7de;font-size:13px;font-weight:600;gap:8px}' +
+      '.sbar-hd button{padding:2px 8px;font-size:12px}' +
+      '.sbar-bd{flex:1;overflow:auto;padding:8px;-webkit-overflow-scrolling:touch}' +
+      '.sbar .tg-row{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:6px;cursor:pointer;font-size:13px;user-select:none}' +
+      '.sbar .tg-row:hover{background:#f3f4f6}' +
+      '.sbar .tg-row .cnt{margin-left:auto;color:#656d76;font-size:11px}' +
+      '.sbar .tg-row .arw{width:12px;text-align:center;color:#656d76;font-size:10px;transition:transform .15s}' +
+      '.sbar .tg-row.opened .arw{transform:rotate(90deg)}' +
+      '.sbar .kids{display:none;margin-left:14px;border-left:1px solid #eaeef2;padding-left:6px}' +
+      '.sbar .kids.open{display:block}' +
+      '.sbar .repo{display:block;padding:4px 8px;border-radius:6px;font-size:12px;color:#0969da;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+      '.sbar .repo:hover{background:#eef2ff}' +
+      '.sbar .empty{font-size:12px;color:#656d76;padding:6px 8px}' +
+      '.sbar-mask{position:fixed;inset:0;background:rgba(0,0,0,.35);pointer-events:auto;z-index:2147483000;display:none}' +
+      '.sbar-mask.open{display:block}' +
+      '.sbar-btn{position:fixed;left:0;top:42%;z-index:2147483002;pointer-events:auto;border-radius:0 999px 999px 0;padding:10px 8px 10px 6px;font-size:13px;border:1px solid #d0d7de;border-left:0;background:#fff;color:#1f2328;box-shadow:0 2px 8px rgba(0,0,0,.15);cursor:pointer}' +
+      '</style>' +
+      '<div class="sbar" id="sbar"><div class="sbar-hd"><span>🏷 星标分类</span><button id="sbar-close">收起</button></div><div class="sbar-bd" id="sbar-tree"></div></div>' +
+      '<div class="sbar-mask" id="sbar-mask"></div>' +
+      '<button class="sbar-btn" id="sbar-btn">🏷</button>' +
+      '<div class="mask" style="display:none"><div class="panel"></div></div>';
     document.documentElement.appendChild(host);
     var mask = shadow.querySelector('.mask');
     mask.addEventListener('click', function (e) { if (e.target === mask) closeModal(); });
     document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape') closeModal();
+      if (e.key === 'Escape') { closeModal(); closeSidebar(); }
     });
+
+    // --- 垂直标签侧栏 ---
+    var sbar = shadow.querySelector('#sbar');
+    var sbarMask = shadow.querySelector('#sbar-mask');
+    var sbarTree = shadow.querySelector('#sbar-tree');
+    shadow.querySelector('#sbar-btn').addEventListener('click', function () {
+      if (sbar.classList.contains('open')) closeSidebar(); else openSidebar();
+    });
+    shadow.querySelector('#sbar-close').addEventListener('click', closeSidebar);
+    sbarMask.addEventListener('click', closeSidebar);
+
+    sbarTree.addEventListener('click', function (e) {
+      var row = e.target.closest('.tg-row');
+      if (!row) return;
+      var i = row.getAttribute('data-i');
+      var kids = sbarTree.querySelector('.kids[data-i="' + i + '"]');
+      if (!kids) return;
+      if (!kids.getAttribute('data-built')) {
+        var tag = row.getAttribute('data-tag');
+        var list = (groupsMap()[tag] || []).slice().sort();
+        kids.innerHTML = list.length
+          ? list.map(function (r) {
+              return '<a class="repo" href="https://github.com/' + esc(r) + '" target="_blank" rel="noopener" title="' + esc(r) + '">' + esc(r) + '</a>';
+            }).join('')
+          : '<div class="empty">（空）</div>';
+        kids.setAttribute('data-built', '1');
+      }
+      var on = kids.classList.toggle('open');
+      row.classList.toggle('opened', on);
+    });
+
     return shadow;
+  }
+
+  function openSidebar() {
+    if (!shadow) return;
+    shadow.querySelector('#sbar').classList.add('open');
+    shadow.querySelector('#sbar-mask').classList.add('open');
+  }
+  function closeSidebar() {
+    if (!shadow) return;
+    shadow.querySelector('#sbar').classList.remove('open');
+    shadow.querySelector('#sbar-mask').classList.remove('open');
+  }
+
+  function groupsMap() {
+    var g = {};
+    state.tags.forEach(function (t) { g[t] = []; });
+    Object.keys(state.map).forEach(function (r) {
+      (state.map[r] || []).forEach(function (t) {
+        if (!g[t]) g[t] = [];
+        if (g[t].indexOf(r) === -1) g[t].push(r);
+      });
+    });
+    return g;
+  }
+
+  function renderSidebar() {
+    if (!shadow) return;
+    var tree = shadow.querySelector('#sbar-tree');
+    if (!tree) return;
+    if (!state.tags.length) {
+      tree.innerHTML = '<div class="empty">还没有标签，点右下「🏷 星标分类」创建</div>';
+      return;
+    }
+    var g = groupsMap();
+    tree.innerHTML = state.tags.map(function (t, i) {
+      var n = (g[t] || []).length;
+      return '<div class="tg-row" data-i="' + i + '" data-tag="' + esc(t) + '">' +
+        '<span class="arw">▸</span><span>' + esc(t) + '</span><span class="cnt">' + n + '</span></div>' +
+        '<div class="kids" data-i="' + i + '"></div>';
+    }).join('');
   }
 
   function closeModal() {
@@ -580,16 +676,26 @@
   }
 
   function tick() {
+    getShadow();          // 提前建好影子容器，侧栏才能渲染
     ensureFab();
     injectRepoButton();
+    renderSidebar();
   }
 
-  document.addEventListener('turbo:load', tick);
-  window.addEventListener('popstate', tick);
-  var lastPath = '';
-  setInterval(function () {
-    if (location.pathname !== lastPath) { lastPath = location.pathname; tick(); }
-    else tick();
-  }, 1000);
+  var lastPath = location.pathname;
+  function onRoute() {
+    if (location.pathname === lastPath) return;
+    lastPath = location.pathname;
+    tick();
+  }
+  document.addEventListener('turbo:load', onRoute);
+  document.addEventListener('pjax:end', onRoute);
+  window.addEventListener('popstate', onRoute);
+
+  // 低频率兜底：只在路径变化时才干活（2.5s 一次路径比较，可忽略）
+  (function routeWatch() {
+    setTimeout(function () { onRoute(); routeWatch(); }, 2500);
+  })();
+
   tick();
 })();
