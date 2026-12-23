@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         GitHub 星标分类（标签管理）
 // @namespace    https://eta.local/gh-star-tags
-// @version      2.4.0
-// @description  给 GitHub 星标仓库打标签分类；左侧垂直标签树（支持排序/反转、展开记忆）、深浅色自适应、坚果云 WebDAV 同步｜AI 生成的自用脚本
+// @version      2.5.0
+// @description  给 GitHub 星标仓库打标签分类；左侧垂直标签树（内联排序/反转、展开记忆）、深浅色自适应、坚果云 WebDAV 同步｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        https://github.com/*
 // @grant        GM_getValue
@@ -39,6 +39,7 @@
   if (typeof ui.fab !== 'boolean') ui.fab = true;
   if (ui.sortMode !== 'alpha' && ui.sortMode !== 'default') ui.sortMode = 'default';
   ui.sortRev = !!ui.sortRev;
+  ui.sortOpen = !!ui.sortOpen;
   if (!Array.isArray(ui.expanded)) ui.expanded = [];
   if (typeof ui.lastPanel !== 'string') ui.lastPanel = 'manager';
 
@@ -298,6 +299,12 @@
     '.sbar-hd-r{display:flex;gap:6px;align-items:center}' +
     '.sbar-ft button.on{background:var(--accent);border-color:var(--accent);color:#fff}' +
     '.sbar-bd{flex:1;overflow:auto;padding:8px;-webkit-overflow-scrolling:touch}' +
+    '.sortpanel{display:none;margin-bottom:6px;padding:8px;border:1px solid var(--border);border-radius:8px;background:var(--hover)}' +
+    '.sortpanel.open{display:block}' +
+    '.sortpanel .sp-row{display:flex;align-items:center;gap:6px;padding:3px 0;font-size:12px;color:var(--fg)}' +
+    '.sortpanel .sp-lab{color:var(--muted);width:52px;flex:none}' +
+    '.sortpanel .chip{padding:1px 9px;font-size:11px}' +
+    '.sortpanel .tog{font-size:12px;gap:6px}' +
     '.sbar-ft{display:flex;gap:8px;padding:8px;border-top:1px solid var(--border)}' +
     '.sbar-ft button{flex:1}' +
     '.sbar .tg-row{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:6px;cursor:pointer;font-size:13px;user-select:none}' +
@@ -329,7 +336,7 @@
     shadow.innerHTML = '<style>' + CSS + '</style>' +
       '<div class="sbar" id="sbar">' +
         '<div class="sbar-hd"><span>🏷 星标分类</span><span class="sbar-hd-r"><button id="sbar-sort" title="排序">⇅</button><button id="sbar-close">收起</button></span></div>' +
-        '<div class="sbar-bd" id="sbar-tree"></div>' +
+        '<div class="sbar-bd"><div class="sortpanel" id="sbar-sortpanel"></div><div id="sbar-tree"></div></div>' +
         '<div class="sbar-ft"><button id="sbar-manage">🏷 管理</button><button id="sbar-settings">⚙ 设置</button></div>' +
       '</div>' +
       '<div class="sbar-mask" id="sbar-mask"></div>' +
@@ -356,7 +363,28 @@
     });
     shadow.querySelector('#sbar-close').addEventListener('click', closeSidebar);
     sbarMask.addEventListener('click', closeSidebar);
-    shadow.querySelector('#sbar-sort').addEventListener('click', openSortDialog);
+    shadow.querySelector('#sbar-sort').addEventListener('click', function () {
+      ui.sortOpen = !ui.sortOpen;
+      saveUi();
+      renderSortPanel();
+    });
+    shadow.querySelector('#sbar-sortpanel').addEventListener('click', function (e) {
+      var c = e.target.closest('.chip[data-m]');
+      if (c) {
+        ui.sortMode = c.getAttribute('data-m') === 'alpha' ? 'alpha' : 'default';
+        saveUi();
+        renderSortPanel();
+        renderSidebar();
+      }
+    });
+    shadow.querySelector('#sbar-sortpanel').addEventListener('change', function (e) {
+      if (e.target && e.target.id === 'sp-rev') {
+        ui.sortRev = !!e.target.checked;
+        saveUi();
+        renderSortPanel();
+        renderSidebar();
+      }
+    });
     shadow.querySelector('#sbar-manage').addEventListener('click', toggleFab);
     shadow.querySelector('#sbar-settings').addEventListener('click', function () {
       openSettings();
@@ -382,6 +410,8 @@
     if (!shadow) return;
     shadow.querySelector('#sbar').classList.add('open');
     shadow.querySelector('#sbar-mask').classList.add('open');
+    renderSortPanel();
+    renderSidebar();
   }
   function closeSidebar() {
     if (!shadow) return;
@@ -448,39 +478,20 @@
     }).join('');
   }
 
-  // ---------- 排序弹窗 ----------
-  function openSortDialog() {
-    var s = getShadow();
-    var panel = s.querySelector('.panel');
-
-    function render() {
-      panel.innerHTML =
-        '<div class="hd"><span>⇅ 标签排序</span><button id="sort-close">关闭</button></div>' +
-        '<div class="bd">' +
-          '<div class="chips" id="sortmode">' +
-            '<span class="chip' + (ui.sortMode === 'default' ? ' on' : '') + '" data-m="default">默认顺序（新建先后）</span>' +
-            '<span class="chip' + (ui.sortMode === 'alpha' ? ' on' : '') + '" data-m="alpha">字母排序</span>' +
-          '</div>' +
-          '<label class="tog"><input type="checkbox" id="sortrev"' + (ui.sortRev ? ' checked' : '') + '><span>反转顺序</span></label>' +
-          '<div class="muted">只影响左侧栏的显示顺序；标签本身和「⚙ 设置 → 标签管理」中的顺序不变。</div>' +
-        '</div>';
-      s.querySelector('#modal-mask').style.display = 'flex';
-      panel.querySelector('#sort-close').addEventListener('click', closeModal);
-      panel.querySelector('#sortmode').addEventListener('click', function (e) {
-        var c = e.target.closest('.chip');
-        if (!c) return;
-        ui.sortMode = c.getAttribute('data-m') === 'alpha' ? 'alpha' : 'default';
-        saveUi();
-        renderSidebar();
-        render();
-      });
-      panel.querySelector('#sortrev').addEventListener('change', function (e) {
-        ui.sortRev = !!e.target.checked;
-        saveUi();
-        renderSidebar();
-      });
-    }
-    render();
+  // ---------- 侧栏内联排序面板（置顶，随侧栏展开） ----------
+  function renderSortPanel() {
+    if (!shadow) return;
+    var box = shadow.querySelector('#sbar-sortpanel');
+    if (!box) return;
+    box.classList.toggle('open', ui.sortOpen);
+    shadow.querySelector('#sbar-sort').textContent = ui.sortOpen ? '⇅ ▾' : '⇅';
+    if (!ui.sortOpen) { box.innerHTML = ''; return; }
+    box.innerHTML =
+      '<div class="sp-row"><span class="sp-lab">排序方式</span>' +
+        '<span class="chip' + (ui.sortMode === 'default' ? ' on' : '') + '" data-m="default">默认顺序</span>' +
+        '<span class="chip' + (ui.sortMode === 'alpha' ? ' on' : '') + '" data-m="alpha">字母排序</span>' +
+      '</div>' +
+      '<label class="tog sp-row"><input type="checkbox" id="sp-rev"' + (ui.sortRev ? ' checked' : '') + '><span>反转顺序</span></label>';
   }
 
   // ---------- 管理按钮 = 右下角悬浮按钮开关 ----------
@@ -881,6 +892,7 @@
     getShadow();
     applyUi();
     injectRepoButton();
+    renderSortPanel();
     renderSidebar();
   }
 
