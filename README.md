@@ -18,13 +18,18 @@
 
 ---
 
-## 一、H5 视频工具箱（手机版）
+<details open>
+<summary><strong>一、H5 视频工具箱（手机版）</strong></summary>
 
-### 功能
+<details open>
+<summary><strong>功能</strong></summary>
 
 面向手机触屏、完全不依赖键盘的视频增强。默认在 B站、YouTube、抖音、爱奇艺、优酷、芒果TV、腾讯视频、微博、AcFun、西瓜视频、头条、咪咕视频、虎牙、斗鱼、Twitch、TED、Vimeo、WeTV、Viu、myTV SUPER、TVBAnywhere、Netflix、Disney+、Prime Video、Max、Hulu、Dailymotion 等站点启用；其它站点（如各种 MacCMS 影视站）可在面板或菜单里一键加入启用列表。
 
-### 适配表
+</details>
+
+<details open>
+<summary><strong>适配表</strong></summary>
 
 | 网站 | 地址 | UI 控件 | 集数嗅探 |
 | --- | --- | :---: | :---: |
@@ -32,20 +37,29 @@
 
 > ✅ 已适配 · ❌ 未适配。UI 控件 = 播放控件与手势接管（进度条 / 倍速 / 音量 / 全屏 / 画中画）；集数嗅探 = 自动解析同一部剧的分集与线路。
 
-### 自动启用（未列入白名单的站点）
+</details>
+
+<details open>
+<summary><strong>自动启用（未列入白名单的站点）</strong></summary>
 
 未在白名单里的站点，脚本不再直接退出：挂上「在此站点启用」和「▶ 立即在此页启动 H5 视频工具箱」两个菜单后进入**轻量探测**（1.5 秒一次，页面隐藏时暂停），一旦发现页面存在播放器就自动启动工具箱 —— `<video>` 元素宽 ≥ 120 高 ≥ 60、常见播放器容器（DPlayer / ArtPlayer / video.js / xgplayer / plyr / jwplayer / shaka / MacCMS `.mac-player` 等），或 ID/class/src 带 `player`/`video`/`hls`/`dash` 的 16:9 iframe。自动启用后吐司提示「已自动启用 · 菜单/悬浮球可用」，不写盘（刷新后按同样规则自动判断）。
 
 > DRM（Widevine / PlayReady）保护的流媒体（如 myTV SUPER、Netflix）**不破解 DRM**：脚本不碰许可服务器、不提取解密密钥。这类站点走「控件接管」——流仍是站点受保护的原流，只是控件和手势换成我们的；截图会失败（画布被污染）、地址提取拿不到可用直链。DASH 清单 `manifest.mpd` 内置播放器放不了（需要 dash.js 且多数带 DRM），不会自动打开。
 
-### 直链自动播放（默认开启）
+</details>
+
+<details open>
+<summary><strong>直链自动播放（默认开启）</strong></summary>
 
 - 页面 URL 本身就是视频文件时（`.m3u8` / `.mpd` / `.ts` / `.m2ts` / `.mp4` / `.m4v` / `.flv` / `.webm` / `.mkv` / `.mov` / `.avi` / `.3gp` / `.m4a` / `.mp3` / `.aac` / `.ogg` / `.flac` / `.wav`），**直接启动内置播放器**，不受站点启用白名单限制（任何域名的直链都能播）。
 - 在已启用的站点里，如果页面自己没有任何播放器（没有 `player_aaaa`、没有 `<video>`），但脚本从 `fetch` / `XHR` / 资源记录里嗅探到 `.m3u8` / `.mp4` / `.webm` / `.mov` / `.m4v` 直链，也会自动用内置播放器打开（最多尝试约 20 秒）。
 - `.ts` 单文件会包一层 inline m3u8（`#EXTM3U … #EXT-X-ENDLIST`）交给 hls.js 拉流；`.m3u8` / `.mpd` 走 hls.js；其余格式直接 `video.src`。
 - 面板「站点设置」里的「直链自动播放」开关、脚本菜单里的「开启/关闭直链自动播放」都可以关掉这个规则。
 
-### 接管策略：优先只换控件，不换源
+</details>
+
+<details open>
+<summary><strong>接管策略：优先只换控件，不换源</strong></summary>
 
 `接管站点播放器`（默认开启）按下面顺序决定怎么接管：
 
@@ -57,7 +71,10 @@
 
 B站 / YouTube / 抖音 保留站点原生播放器，不走接管。
 
-### 直链换源接管（播放器在 iframe 里 / 无顶层 video 时）
+</details>
+
+<details open>
+<summary><strong>直链换源接管（播放器在 iframe 里 / 无顶层 video 时）</strong></summary>
 
 在能拿到直链的站点（MacCMS 类影视站，页面带 `player_aaaa` / `player_data`），脚本**把站点播放器整个换掉**：
 
@@ -110,11 +127,17 @@ B站 / YouTube / 抖音 保留站点原生播放器，不走接管。
 - **站点开关**：默认白名单 + 自定义启用 / 排除列表；未启用站点只注册一个「在此站点启用」菜单，之后立刻退出，零注入。
 - **零外链依赖**：Vue / jQuery 都不需要，UI 全在 Shadow DOM 里与站点样式隔离。
 
-### 安装
+</details>
+
+<details open>
+<summary><strong>安装</strong></summary>
 
 - 点这里安装 → **[📥 安装 H5 视频工具箱（手机版）](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/h5-video-tools-mobile.user.js)**
 
-### 已知限制
+</details>
+
+<details open>
+<summary><strong>已知限制</strong></summary>
 
 - YouTube 是 MSE 流，拿不到直链，内置播放器只能用抓到的非 blob 地址；下 YouTube 用 yt-dlp。
 - `.m3u8` 通过「媒体地址 → 下载」只能拿到播放列表文本；B站 DASH 是音视频分离两轨，需自行合并。
@@ -127,11 +150,17 @@ B站 / YouTube / 抖音 保留站点原生播放器，不走接管。
 - 跨域 iframe 内部无法读取，拿不到直链时只能放弃接管（不会破坏页面）。
 - 站点若改版换了播放器容器的 class（当前优先 `#pbs-mac-player-host`、`.pbs-vod-player`、`.mac-player`），会自动回退到 `findStage(video)` 的父级几何匹配。
 
+</details>
+
+</details>
+
 ---
 
-## 二、GitHub 星标分类（标签管理）
+<details open>
+<summary><strong>二、GitHub 星标分类（标签管理）</strong></summary>
 
-### 功能
+<details open>
+<summary><strong>功能</strong></summary>
 
 - **仓库页一键打标**：仓库页右下角出现 `🏷 打标签` 按钮，点开选标签；没有的标签直接输入新建。已打标签时按钮显示当前标签。
 - **左侧垂直标签树**：屏幕左缘的 `🏷` 把手可上下 / 左右拖动（位置会记住，设置里可重置）；点一下从左侧滑出侧栏，列出所有标签，点标签展开该分类下的仓库列表，点仓库在新标签页打开。
@@ -142,13 +171,19 @@ B站 / YouTube / 抖音 保留站点原生播放器，不走接管。
 - **深浅色自适应**：跟随系统 `prefers-color-scheme` 自动切换白 / 夜配色。
 - **移动端适配**：浮层在 Shadow DOM 里，支持 GitHub Turbo 无刷新切换。
 
-### 安装
+</details>
+
+<details open>
+<summary><strong>安装</strong></summary>
 
 1. 浏览器装 [Violentmonkey](https://violentmonkey.github.io/)（或 Tampermonkey）。
 2. 点这里安装 → **[📥 安装 星标分类脚本](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/gh-star-tags.user.js)**
 3. 首次同步时脚本管理器会询问是否允许访问 `dav.jianguoyun.com`，选允许。
 
-### 使用
+</details>
+
+<details open>
+<summary><strong>使用</strong></summary>
 
 1. 打开你自己的星标页 `https://github.com/stars`（或任意列出仓库的页面）。
 2. 点右下角 `🏷 星标分类`（或侧栏底部 `🏷 管理`）→ `扫描本页星标`，页面上的仓库会进入本地列表。
@@ -157,7 +192,10 @@ B站 / YouTube / 抖音 保留站点原生播放器，不走接管。
 5. 找仓库：点屏幕左缘 `🏷` 打开垂直标签侧栏，点标签展开该分类的仓库；或打开管理面板按标签筛选、搜索。
 6. 侧栏底部 `🏷 管理` 是右下角悬浮按钮的开关；`⚙ 设置` 里放备份、同步和标签管理。
 
-### 坚果云同步
+</details>
+
+<details open>
+<summary><strong>坚果云同步</strong></summary>
 
 1. 网页版坚果云 → 头像 → **账户信息 → 安全选项 → 应用密码**，新建一个应用密码。
 2. 侧栏底部 `⚙ 设置` → 坚果云 WebDAV 同步：
@@ -177,13 +215,19 @@ B站 / YouTube / 抖音 保留站点原生播放器，不走接管。
 }
 ```
 
-### 隐私
+</details>
+
+<details open>
+<summary><strong>隐私</strong></summary>
 
 - 标签数据只存在本机用户脚本管理器（GM 存储）里。
 - 只有主动点同步时才会访问你填的 WebDAV 地址；账号密码只存本机，不会写进同步到云端的 JSON。
 - 不加载外部脚本，不发统计埋点。
 
-### 已知限制
+</details>
+
+<details open>
+<summary><strong>已知限制</strong></summary>
 
 - 数据在用户脚本管理器的存储里，换浏览器 / 卸载扩展会丢，请定期点 `导出 JSON` 或同步。
 - GitHub 改版时仓库页的星标按钮选择器可能需要更新
@@ -193,11 +237,17 @@ B站 / YouTube / 抖音 保留站点原生播放器，不走接管。
 - 侧栏仓库列表按标签分组；同一仓库属于多个标签时会在各组重复出现（符合预期）。
 - 颜色跟随系统 `prefers-color-scheme`；GitHub 网页里手动切换主题但系统未切换时，浮层颜色可能和网页主题不一致。
 
+</details>
+
+</details>
+
 ---
 
-## 三、必应：点结果直达网页（跳过「继续…」弹窗）
+<details open>
+<summary><strong>三、必应：点结果直达网页（跳过「继续…」弹窗）</strong></summary>
 
-### 功能
+<details open>
+<summary><strong>功能</strong></summary>
 
 移动端必应（`cn.bing.com` / `www.bing.com`）搜索结果页点击结果时，不再弹出
 「继续…　Microsoft 必应应用｜浏览器」的底部弹窗，直接打开目标网页。
@@ -207,20 +257,32 @@ B站 / YouTube / 抖音 保留站点原生播放器，不走接管。
 - 兜底：万一弹窗已经渲染出来，MutationObserver 会自动把它移除并解除滚动锁定
 - 站内链接（搜索、图片、视频、分页等 `bing.com/search…`）不拦截，交还给必应
 
-### 安装
+</details>
+
+<details open>
+<summary><strong>安装</strong></summary>
 
 - 点这里安装 → **[📥 安装 必应直达脚本](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/bing-skip-app-dialog.user.js)**
 
-### 说明
+</details>
+
+<details open>
+<summary><strong>说明</strong></summary>
 
 - 只影响网页内的跳转弹窗；如果弹窗是系统级的「用必应应用打开 / 用浏览器打开」选择器，用户脚本管不到。
 - 必应 DOM 改版时选择器（`#b_results`、`.b_algo`）可能要跟着改。
 
+</details>
+
+</details>
+
 ---
 
-## 四、网页剪贴板写入拦截
+<details open>
+<summary><strong>四、网页剪贴板写入拦截</strong></summary>
 
-### 功能
+<details open>
+<summary><strong>功能</strong></summary>
 
 拦掉百度、哔哩哔哩、知乎、网盘等站点在页面加载或点击时，静默往系统剪贴板写入推广口令 / 分享文案的行为。
 
@@ -230,12 +292,18 @@ B站 / YouTube / 抖音 保留站点原生播放器，不走接管。
 - 严格拦截下，手动选词复制照常放行；站内「复制链接」之类的脚本按钮会一起被拦
 - **内置默认名单**：百度、神马、搜狗、360 搜索、B 站 / b23.tv、微博、知乎、小红书、豆瓣、头条、抖音、快手、淘宝天猫、京东、拼多多、123 云盘、夸克网盘、阿里云盘、蓝奏云系列，只写主域，子域自动匹配
 
-### 安装
+</details>
+
+<details open>
+<summary><strong>安装</strong></summary>
 
 - 点这里安装 → **[📥 安装 剪贴板拦截脚本](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/clip-guard.user.js)**
 - 浏览器用 Edge / Chrome 时，把脚本管理器的注入模式设成 **Instant（即时）**，否则首屏脚本会先跑、拦不住
 
-### 使用
+</details>
+
+<details open>
+<summary><strong>使用</strong></summary>
 
 在脚本管理器的扩展面板里点本脚本的菜单，有六项：
 
@@ -261,19 +329,30 @@ B站 / YouTube / 抖音 保留站点原生播放器，不走接管。
 
 也兼容纯数组 `["a.com", "b.com"]`。
 
-### 说明与限制
+</details>
+
+<details open>
+<summary><strong>说明与限制</strong></summary>
 
 - 拦截发生在页面层：App 内嵌 WebView、或跳转 App 时由 App 自己写剪贴板的情况管不到，那得靠系统的剪贴板访问提醒
 - 页面在脚本注入之前就缓存了原函数引用的话会漏掉（概率低）
 - 需要脚本管理器支持 `GM_getValue` / `GM_setValue` 与脚本菜单（Tampermonkey、Violentmonkey 均可）
 
+</details>
+
+</details>
+
 ---
 
-## 更新说明
+<details open>
+<summary><strong>更新说明</strong></summary>
 
 每个版本的改动都记录在 [Releases](https://github.com/Apingkk/gh-star-tags/releases) 页面（含更新日志与可下载的 `.user.js` 附件），本 README 只描述当前功能，不再逐条罗列更新。
 
-## 目录
+</details>
+
+<details open>
+<summary><strong>目录</strong></summary>
 
 ```
 h5-video-tools-mobile.user.js     H5 视频工具箱（手机版）
@@ -284,11 +363,19 @@ README.md
 LICENSE
 ```
 
-## 声明
+</details>
+
+<details open>
+<summary><strong>声明</strong></summary>
 
 - 脚本为本人自用，由 AI 辅助生成，代码供参考，按现状提供。
 - 数据归用户自己，脚本不采集、不上传任何信息（WebDAV 同步只在你配置的账户间进行）。
 
-## License
+</details>
+
+<details open>
+<summary><strong>License</strong></summary>
 
 MIT（见 [LICENSE](LICENSE)）
+
+</details>
