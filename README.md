@@ -4,13 +4,15 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-三个针对手机浏览器的 Violentmonkey / Tampermonkey 脚本：
+五个针对手机浏览器的 Violentmonkey / Tampermonkey 脚本：
 
 | 脚本 | 安装 | 作用 |
 | --- | :---: | --- |
 | **GitHub 星标分类（标签管理）** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/gh-star-tags.user.js) | 给 GitHub 星标仓库打标签，支持坚果云 WebDAV 同步 |
 | **必应：点结果直达网页** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/bing-skip-app-dialog.user.js) | 跳过「继续…/打开必应应用」弹窗，点搜索结果直接进网页 |
 | **网页剪贴板写入拦截** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/clip-guard.user.js) | 拦掉网页往系统剪贴板静默塞推广口令，黑白名单可切换、可导入导出 |
+| **H5 视频工具箱（手机版）** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/h5-video-tools-mobile.user.js) | 手机触屏向：悬浮球 + 双击手势，网页全屏自动横屏、倍速记忆、截图、画中画、缩放裁剪、媒体地址提取与下载 |
+| **HTML5 视频播放工具（自用修复版）** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/html5-video-player-fork.user.js) | 桌面 / 外接键盘向：xinggsf 原版 v2.0.2（MIT）的修复副本，修了 8 处 bug，功能全保留 |
 
 > 点击「📥 点击安装」会打开脚本源码文件；如果装了 Violentmonkey / Tampermonkey，页面会直接弹出安装确认。
 > 没装的话先装脚本管理器：[Violentmonkey](https://violentmonkey.github.io/) · [Tampermonkey](https://www.tampermonkey.net/)
@@ -157,6 +159,72 @@
 
 ---
 
+## 四、H5 视频工具箱（手机版）
+
+### 功能
+
+面向手机触屏、完全不依赖键盘的视频增强。默认在 B站、YouTube、抖音、爱奇艺、优酷、芒果TV、腾讯视频、微博、AcFun、西瓜视频、头条、咪咕视频、虎牙、斗鱼、Twitch、TED、Vimeo 等站点启用；其它站点可在面板或菜单里加入启用列表。
+
+- **悬浮球**：可上下左右拖动并记住位置，点一下弹出底部面板 —— 播放/暂停、±5 秒、倍速 ±0.1 并记住、截图、画中画、下一集、缩放 / 重置缩放、裁剪填充、媒体地址、站点设置。
+- **双击手势**：双击视频左 1/3 快退 5 秒、中间切网页全屏、右 1/3 快进 5 秒。YouTube 页不拦截（交给原生双击）。
+- **双指捏合**：1–4 倍缩放 + 平移；横屏旋转后手势方向自动换算。
+- **网页全屏自动横屏**：竖屏进入网页全屏时用 CSS 把播放舞台旋转 90° 呈横屏，把手机物理转到横屏后自动取消旋转；同时尝试 `screen.orientation.lock('landscape')`。面板另有「⛶ 全屏」按钮走 `requestFullscreen` + 锁横屏，兼容性最好。
+- **裁剪填充**：网页全屏时 `object-fit: cover` 去掉黑边（面板里开关）。
+- **媒体地址**：`document-start` 拦截 `fetch` / `XMLHttpRequest.open`，Resource Timing 兜底；B站额外解析 `__playinfo__` 的 DASH 视频/音频轨与 durl。每条可复制 / 新窗口打开 / 下载（B站自动带 Referer）。
+- **站点开关**：内置默认白名单 + 自定义启用列表 / 排除列表；未启用站点只挂一个「在此站点启用」菜单，不做任何注入。
+- **零依赖**：不加载 Vue / jQuery / 任何外部脚本；UI 全在 Shadow DOM 里，样式与站点隔离。
+
+### 安装
+
+- 点这里安装 → **[📥 安装 H5 视频工具箱（手机版）](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/h5-video-tools-mobile.user.js)**
+
+### 已知限制
+
+- YouTube 是 MSE 流，拿不到直链，面板里只会显示未捕获；下 YouTube 用 yt-dlp。
+- 抓到的 `.m3u8` / `.mpd` 直接“下载”只能得到播放列表文本，不是视频文件；B站 DASH 是音视频分离两轨，下载完需自行合并（或用 yt-dlp / ffmpeg）。
+- 截图对 MSE 播放（B站 / YouTube）通常可用；跨域直链 mp4 且无 CORS 时 canvas 被污染会提示失败。
+- 双击手势会盖掉页面原生双击（YouTube 除外）。
+- 「网页全屏」的 CSS 旋转依赖 `position: fixed` 舞台，个别站点外壳结构变化时需要补 `STAGE_SEL`。
+
+---
+
+## 五、HTML5 视频播放工具（自用修复版）
+
+xinggsf 的 [HTML5视频播放工具](https://greasyfork.org/zh-CN/scripts/30545) v2.0.2（MIT）的本地修复副本。`@name` / `@namespace` 已改、并去掉了 `@downloadURL` / `@updateURL`，不会和 Greasy Fork 原版互相覆盖。原版功能（视频截图、画中画、缓存视频、万能网页全屏、全套键盘快捷键、30+ 站点适配表）全部保留。
+
+### 与手机版的分工
+
+| | 本修复版（原版血统） | H5 视频工具箱（手机版） |
+| --- | --- | --- |
+| 交互 | 键盘快捷键（方向键 / 空格 / 回车 / P / I / M / N …） | 悬浮球 + 双击 + 双指捏合 |
+| 匹配 | 桌面域名（`www.bilibili.com`、`www.youtube.com` …）+ `*/play*` | 所有域名，按站点开关决定是否注入 |
+| 适合 | 桌面浏览器 / 平板外接键盘 | 手机浏览器（Edge / Chrome 手机版） |
+| 依赖 | Vue 2 + jQuery（jsdelivr） | 无 |
+
+> 两个都装在手机上时，同一页面可能都被注入。建议手机只装「H5 视频工具箱（手机版）」，修复版留给桌面 / 键盘场景。
+
+### 相对 v2.0.2 的修改与优化
+
+- **多视频页事件泄漏**：`onIntersection` 里每次滑到新视频都会再注册一个 `bus.$on('switchFP')`，且 `sleep(200)` 没 `await`。改为在 `bindEvent` 里只注册一次并正确 `await`。
+- **二次 `bindEvent` 必崩**：`rawProps` 取描述符用 `HTMLMediaElement.prototype`、写回却用了 `HTMLVideoElement.prototype`，还原无效且在 `bindEvent` 二次调用时 `for...of undefined` 抛错。已改为写回 `HTMLMediaElement.prototype` 并加空保护。
+- **路由原型链误判**：`router[u]` 判断未用 `hasOwnProperty`，域名专名撞上 `constructor` / `toString` / `valueOf` 时会误命中原型函数并跳过 `app.init()`。已全部换成 `hasOwnProperty`。
+- **缓存视频全局覆写 `play`**：原本把 `HTMLMediaElement.prototype.play` 改成永不 resolve 的 Promise，会让页面里所有 `await video.play()` 永久挂起。已改为只拦截当前视频实例，结束即恢复。
+- **画中画缺 API 判断**：浏览器没有 `requestPictureInPicture` 时直接 TypeError。已加存在性检查并提示。
+- **截图 blob 为 null**：跨域污染时 `canvas.toBlob` 回调拿到 null，`URL.createObjectURL(null)` 抛错。已加判断提示。
+- **`goNextMV` 无匹配崩溃**：网址结尾没有数字时 `m[1]` 访问 null。已加 `if (!m) return`。
+- **斗鱼空节点**：`.u-specialStateInput` 不存在时 `q(...).checked` 抛错。已判空。
+
+### 安装
+
+- 点这里安装 → **[📥 安装 HTML5 视频播放工具（自用修复版）](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/html5-video-player-fork.user.js)**
+
+### 说明
+
+- MIT 许可，原作者 xinggsf；脚本头部注释保留了原链接与改动清单。
+- 上游新版不会覆盖本地（已去掉 updateURL）；想跟进可对照 Greasy Fork 上的 diff。
+
+---
+
 ## 更新说明
 
 每个版本的改动都记录在 [Releases](https://github.com/Apingkk/gh-star-tags/releases) 页面（含更新日志与可下载的 `.user.js` 附件），本 README 只描述当前功能，不再逐条罗列更新。
@@ -164,9 +232,11 @@
 ## 目录
 
 ```
-gh-star-tags.user.js           GitHub 星标分类（标签管理）
-bing-skip-app-dialog.user.js   必应：点结果直达网页
-clip-guard.user.js             网页剪贴板写入拦截
+gh-star-tags.user.js              GitHub 星标分类（标签管理）
+bing-skip-app-dialog.user.js      必应：点结果直达网页
+clip-guard.user.js                网页剪贴板写入拦截
+h5-video-tools-mobile.user.js     H5 视频工具箱（手机版）
+html5-video-player-fork.user.js   HTML5 视频播放工具（自用修复版）
 README.md
 LICENSE
 ```
