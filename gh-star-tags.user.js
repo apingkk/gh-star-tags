@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         GitHub 星标分类（标签管理）
 // @namespace    https://eta.local/gh-star-tags
-// @version      2.5.0
-// @description  给 GitHub 星标仓库打标签分类；左侧垂直标签树（内联排序/反转、展开记忆）、深浅色自适应、坚果云 WebDAV 同步｜AI 生成的自用脚本
+// @version      2.6.0
+// @description  给 GitHub 星标仓库打标签分类；左侧垂直标签树（内联排序/反转、展开记忆）、常用入口（星标/复刻/我的仓库/开发者设置）、深浅色自适应、坚果云 WebDAV 同步｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        https://github.com/*
 // @grant        GM_getValue
@@ -305,6 +305,10 @@
     '.sortpanel .sp-lab{color:var(--muted);width:52px;flex:none}' +
     '.sortpanel .chip{padding:1px 9px;font-size:11px}' +
     '.sortpanel .tog{font-size:12px;gap:6px}' +
+    '.sbar-nav{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:8px 8px 4px}' +
+    '.sbar-nav a{display:flex;align-items:center;justify-content:center;gap:4px;padding:6px 4px;font-size:12px;text-decoration:none;border:1px solid var(--border);border-radius:8px;background:var(--btn-bg);color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '.sbar-nav a:hover{background:var(--btn-hover)}' +
+    '.sbar-div{height:1px;background:var(--border);margin:2px 8px 6px}' +
     '.sbar-ft{display:flex;gap:8px;padding:8px;border-top:1px solid var(--border)}' +
     '.sbar-ft button{flex:1}' +
     '.sbar .tg-row{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:6px;cursor:pointer;font-size:13px;user-select:none}' +
@@ -336,6 +340,8 @@
     shadow.innerHTML = '<style>' + CSS + '</style>' +
       '<div class="sbar" id="sbar">' +
         '<div class="sbar-hd"><span>🏷 星标分类</span><span class="sbar-hd-r"><button id="sbar-sort" title="排序">⇅</button><button id="sbar-close">收起</button></span></div>' +
+        '<div class="sbar-nav" id="sbar-nav"></div>' +
+        '<div class="sbar-div"></div>' +
         '<div class="sbar-bd"><div class="sortpanel" id="sbar-sortpanel"></div><div id="sbar-tree"></div></div>' +
         '<div class="sbar-ft"><button id="sbar-manage">🏷 管理</button><button id="sbar-settings">⚙ 设置</button></div>' +
       '</div>' +
@@ -410,6 +416,7 @@
     if (!shadow) return;
     shadow.querySelector('#sbar').classList.add('open');
     shadow.querySelector('#sbar-mask').classList.add('open');
+    renderNav();
     renderSortPanel();
     renderSidebar();
   }
@@ -476,6 +483,36 @@
         : '<div class="kids" data-i="' + i + '"></div>';
       return row + kids;
     }).join('');
+  }
+
+  // ---------- 常用入口（星标 / 复刻 / 我的仓库 / 开发者设置） ----------
+  function currentLogin() {
+    try {
+      var m = document.querySelector('meta[name="user-login"]');
+      if (m && m.content && m.content !== 'null') return m.content;
+    } catch (e) {}
+    return '';
+  }
+
+  function renderNav() {
+    if (!shadow) return;
+    var nav = shadow.querySelector('#sbar-nav');
+    if (!nav) return;
+    var login = currentLogin();
+    var mine = login ? ('https://github.com/' + encodeURIComponent(login) + '?tab=repositories') : 'https://github.com/dashboard';
+    var items = [
+      { icon: '⭐', label: '星标仓库', href: 'https://github.com/stars' },
+      { icon: '⑂', label: '复刻仓库', href: 'https://github.com/forks' },
+      { icon: '📁', label: '我的仓库', href: mine },
+      { icon: '🛠', label: '开发者设置', href: 'https://github.com/settings/developers' }
+    ];
+    var html = items.map(function (it) {
+      return '<a href="' + esc(it.href) + '" title="' + esc(it.label) + '">' + it.icon + ' ' + esc(it.label) + '</a>';
+    }).join('');
+    if (nav.getAttribute('data-h') !== html) {
+      nav.innerHTML = html;
+      nav.setAttribute('data-h', html);
+    }
   }
 
   // ---------- 侧栏内联排序面板（置顶，随侧栏展开） ----------
@@ -892,6 +929,7 @@
     getShadow();
     applyUi();
     injectRepoButton();
+    renderNav();
     renderSortPanel();
     renderSidebar();
   }
