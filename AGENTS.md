@@ -7,8 +7,7 @@
 - `gh-star-tags.user.js`：GitHub 星标仓库标签分类，支持坚果云 WebDAV 同步
 - `bing-skip-app-dialog.user.js`：必应移动端搜索点结果直达网页，跳过「继续…/打开必应应用」弹窗
 - `clip-guard.user.js`：拦截网页静默写入系统剪贴板
-- `h5-video-tools-mobile.user.js`：H5 视频工具箱（手机触屏向，悬浮球 + 手势，零依赖）
-- `html5-video-player-fork.user.js`：xinggsf 的 HTML5视频播放工具 v2.0.2（MIT）修复副本，键盘向
+- `h5-video-tools-mobile.user.js`：H5 视频工具箱（手机触屏向，内置播放器 + 选集 + 悬浮球/控制条/手势，零依赖）
 - `README.md`、`LICENSE`（MIT）、`.gitignore`
 
 本地工作副本在 `/storage/emulated/0/EtaProjects/coolapk/gh-star-tags-repo/`，改动后同步一份到本目录。
@@ -18,7 +17,7 @@
 - 只能递增，格式 `主.次.修订`（如 `2.6.1`）。
 - **小改动 / 修复 / 微调**：只累加最后一位，`2.6.1` → `2.6.2` → `2.6.3` …
 - **大功能加入**：进位到第二位，`2.6.1` → `2.7.0`（修订位归零）。
-- 每个小版本都发布 GitHub Release：tag 规则 `<脚本名>-v<版本>`，如 `gh-star-tags-v2.6.2`、`bing-skip-app-dialog-v1.0.1`、`h5-video-tools-mobile-v1.0.0`、`html5-video-player-fork-v2.0.3`，附件为对应的 `.user.js`。
+- 每个小版本都发布 GitHub Release：tag 规则 `<脚本名>-v<版本>`，如 `gh-star-tags-v2.6.2`、`bing-skip-app-dialog-v1.0.1`、`h5-video-tools-mobile-v2.0.0`，附件为对应的 `.user.js`。
 - 只保留最新版脚本，不保留 v1/v2 多份副本，不建 archive 目录。
 
 ## README 与更新日志
