@@ -11,7 +11,7 @@
 | **GitHub 星标分类（标签管理）** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/gh-star-tags.user.js) | 给 GitHub 星标仓库打标签，支持坚果云 WebDAV 同步 |
 | **必应：点结果直达网页** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/bing-skip-app-dialog.user.js) | 跳过「继续…/打开必应应用」弹窗，点搜索结果直接进网页 |
 | **网页剪贴板写入拦截** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/clip-guard.user.js) | 拦掉网页往系统剪贴板静默塞推广口令，黑白名单可切换、可导入导出 |
-| **H5 视频工具箱（手机版）** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/h5-video-tools-mobile.user.js) | 手机触屏向：播放器内控制条取代原生控件 + 内置播放器（hls.js）+ 选集 + 手势，网页全屏自动横屏、倍速与进度记忆、截图、画中画、缩放裁剪、媒体地址提取与下载 |
+| **H5 视频工具箱（手机版）** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/h5-video-tools-mobile.user.js) | 手机触屏向：自动接管站点播放器（直接换成本地 player，hls.js）+ 选集 + 进度记忆 + 手势，网页全屏自动横屏、倍速、截图、画中画、缩放裁剪、媒体地址提取与下载 |
 
 > 点击「📥 点击安装」会打开脚本源码文件；如果装了 Violentmonkey / Tampermonkey，页面会直接弹出安装确认。
 > 没装的话先装脚本管理器：[Violentmonkey](https://violentmonkey.github.io/) · [Tampermonkey](https://www.tampermonkey.net/)
@@ -162,7 +162,18 @@
 
 ### 功能
 
-面向手机触屏、完全不依赖键盘的视频增强，带**自己的内置播放器**。默认在 B站、YouTube、抖音、爱奇艺、优酷、芒果TV、腾讯视频、微博、AcFun、西瓜视频、头条、咪咕视频、虎牙、斗鱼、Twitch、TED、Vimeo 等站点启用；其它站点（如各种 MacCMS 影视站）可在面板或菜单里一键加入启用列表。
+面向手机触屏、完全不依赖键盘的视频增强。默认在 B站、YouTube、抖音、爱奇艺、优酷、芒果TV、腾讯视频、微博、AcFun、西瓜视频、头条、咪咕视频、虎牙、斗鱼、Twitch、TED、Vimeo 等站点启用；其它站点（如各种 MacCMS 影视站）可在面板或菜单里一键加入启用列表。
+
+### 接管模式（默认开启）
+
+在能拿到直链的站点（MacCMS 类影视站，页面带 `player_aaaa` / `player_data`），脚本**自动把站点播放器整个换掉**：
+
+- 站点原播放器容器加 `.h5mt-taken`（`visibility: hidden`），原控件的播放按钮、进度条全部不再显示。
+- 我们的播放器（自带 `<video>` + hls.js + 控制条 + 选集）**锚定在原播放器的位置上**（`topRect` / `findStage` 取容器矩形，`resize` / `scroll` / 轮询同步），页面布局不变。
+- 顶栏：标题（`vod_name · 第N集`）、⟳ 旋转、选集、✕ 退出接管。
+- 底栏：▶/⏸、当前时间、进度条、总时长、−10s、+10s、倍速、⛶ 全屏。
+- 点 ✕ 退出接管：站点原播放器恢复显示，右侧出现「▶」圆钮可随时重新接管。
+- 面板「站点设置」里可以打开 / 关闭「接管站点播放器」。
 
 - **内置播放器（我们就是原生播放器）**：点面板「▶ 内置播放器」弹出全屏自建播放器（进度条、播放/暂停、±10s、倍速、全屏、旋转、选集），不再受站点播放器 UI 限制。控制条和顶栏播放几秒后自动隐藏，点画面任意处唤出 / 隐藏；暂停时保持常显。
   - 自动识别 MacCMS 站点的 `player_aaaa` / `player_data`（`url` 直链 m3u8/mp4、`url_next` 下一集、`vod_data.vod_name` 标题）。
@@ -170,7 +181,7 @@
   - m3u8 用 hls.js 播放（从 3 个 CDN 懒加载：npmmirror → jsdelivr → unpkg，失败自动切换），不支持时退回浏览器原生 HLS。
 - **播放进度记忆**：按「站点 + 剧集 id + 线路 + 集数」记录每集看到的位置，下次打开自动续播（片尾 3 秒内不记，30 天过期，播完自动清除）。
 - **选集**：自动解析当前页面同一部剧的所有分集链接（适配 MacCMS `.pbs-vod-player__eps-list`、`.stui-content__playlist`、`ul.playlist`、`.playlist` 等，通用回退到 `a[href*="/vod/play/"]`，并用 `id=` 过滤掉推荐位的别的剧），以宫格列在面板和播放器里；点了直接 `fetch` 目标页解析 `player_aaaa` 换流，不刷新整页，成功后 `history.replaceState` 同步地址栏（失败自动退化为普通跳转）。播完自动下一集。
-- **播放器内控制条（取代原生控件）**：贴着你正在看的那个 `<video>` 的底边，左侧 ▶ 播放/暂停 + 当前时间，中间进度条 + 总时长，右侧倍速、⛶ 全屏、⋯ 更多。通用站点（影视站 / MacCMS / 内嵌 iframe 播放器）和抖音会隐藏原生控件，只留我们的；B站 / YouTube 保留它们原有的控件条，我们的条贴在它们上方。
+- **叠加控制条（可选，默认关闭）**：给不开接管模式的站点用，贴着你正在看的 `<video>` 底边：左侧 ▶ + 当前时间，中间进度条 + 总时长，右侧倍速、⛶ 全屏、⋯ 更多。开启后才隐藏原生控件；默认关闭以免与站点自己的控件重叠。
   - 点画面任意处切换控制条显示 / 隐藏；播放 3.2 秒后自动淡出，暂停时保持常显；拖动进度时不会误隐藏。
   - 控件条坐标做了 iframe 穿透换算（`frameElement` 累加偏移），播放器在 iframe 里也不会错位。
 - **悬浮球（默认关闭）**：可拖动、记住位置；在面板里或菜单里打开，点开是面板（内置播放器、播放/暂停、±5s、全屏、网页全屏、画中画、截图、下一集、倍速 ±0.1 并记忆、缩放 / 重置 / 裁剪填充、选集、媒体地址、站点设置）。悬浮球按钮做了事件拦截，点它不会再穿透触发站点自己的按钮（抖音画中画按钮）。
@@ -192,7 +203,6 @@
 - 修复进入系统全屏后悬浮球消失：`fullscreenchange` 时把 Shadow DOM 宿主节点迁入全屏元素，退出时迁回 `documentElement`。
 - 修复手机上明显卡顿：轮询改为 900ms（`document.hidden` 时跳过）、重扫描（shadow/iframe）降到每 4 次一次、UI 刷新独立 300ms 节流，侧边不再对整棵 DOM 每秒做 `getBoundingClientRect`。
 - 新增内置播放器（hls.js 按需加载 + 原生 HLS 回退）与选集解析 / 无刷新切集。
-- 新增贴视频底边的悬浮控制条（可关）。
 - 抖音 / YouTube 上不再劫持双击手势，避免和站点原生双击冲突。
 
 ### 已知限制
@@ -202,6 +212,8 @@
 - 截图对 MSE 播放（B站 / YouTube）通常可用；跨域直链 mp4 无 CORS 时 canvas 会被污染并提示失败。
 - 内置播放器播放跨域 m3u8 依赖 hls.js；三个 CDN 全被墙时只能等原生 HLS（iPhone Safari 可以，安卓 Chrome 不行）。
 - 选集解析对 MacCMS 类站点开箱即用；B站 / YouTube 等多线路站点仍用站点自带的选集。
+- 接管模式依赖能拿到直链（`player_aaaa.url`）；B站 / YouTube / 抖音这类 MSE 流站点不走接管，保留各自原生播放器。
+- 站点若改版换了播放器容器的 class（当前优先 `#pbs-mac-player-host`、`.pbs-vod-player`、`.mac-player`），会自动回退到 `findStage(video)` 的父级几何匹配。
 
 ---
 
