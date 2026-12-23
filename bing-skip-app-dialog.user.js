@@ -1,13 +1,16 @@
 // ==UserScript==
 // @name         必应：点结果直接跳转，跳过「继续…/打开必应应用」弹窗
 // @namespace    https://eta.local/bing-skip-app-dialog
-// @version      1.0.0
+// @version      1.0.1
 // @description  移动端必应搜索页点结果直接打开目标网页，跳过「继续…/打开必应应用」弹窗｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        *://*.bing.com/*
 // @match        *://bing.com/*
 // @run-at       document-start
 // @grant        none
+// @license      MIT
+// @homepageURL  https://github.com/Apingkk/gh-star-tags
+// @supportURL   https://github.com/Apingkk/gh-star-tags/issues
 // ==/UserScript==
 
 (function () {
