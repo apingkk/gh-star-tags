@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         H5 视频工具箱（手机版）
 // @namespace    https://eta.local/h5-video-tools-mobile
-// @version      3.4.0
+// @version      3.5.0
 // @description  手机浏览器视频增强：接管站点播放器（MacCMS player_aaaa 直链 + hls.js）换成自带播放界面与选集、播放器手势（双击播放暂停 / 左右滑动调进度 / 上下滑动调亮度与音量 / 长按 2x / 双指缩放）、更多面板（下载 / 复制链接 / 画面比例 / 画中画）、倍速与进度记忆、媒体地址提取与下载；支持 iframe 与 Shadow DOM 里的视频；MSE/DRM 站点走控件接管；站点启用/排除可配置｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        *://*/*
@@ -1233,16 +1233,143 @@
     clearTimeout(uiTimer);
     if (playerEl) playerEl.classList.add('h5mt-uihide');
   }
+  var ICON_PIP = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M19 11h-8v6h8v-6zm4 8V5c0-1.1-.9-2-2-2H3c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2zm-2 0H3V5h18v14z"/></svg>';
+  var ICON_CROP = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M17 15h2V7c0-1.1-.9-2-2-2H9v2h8v8zM7 17V1H5v4H1v2h4v10c0 1.1.9 2 2 2h10v4h2v-4h4v-2H7z"/></svg>';
+  var ICON_FULL = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M3 5v4h2V5h4V3H5c-1.1 0-2 .9-2 2zm2 10H3v4c0 1.1.9 2 2 2h4v-2H5v-4zm14 2h-4v2h4c1.1 0 2-.9 2-2v-4h-2v4zM19 3h-4v2h4v4h2V5c0-1.1-.9-2-2-2z"/></svg>';
+
+  var SHEET_MORE = '' +
+    '<div class="h5mt-pl-more-hd"><span>更多</span><button data-act="pl-more-close">✕</button></div>' +
+    '<div class="h5mt-mrow">' +
+      '<button data-act="pl-download">下载视频</button>' +
+      '<button data-act="pl-copylink">复制视频链接</button>' +
+    '</div>' +
+    '<div class="h5mt-mrow"><span>画面比例</span></div>' +
+    '<div class="h5mt-mrow">' +
+      '<button data-act="pl-ar" data-ar="contain">适应</button>' +
+      '<button data-act="pl-ar" data-ar="cover">裁剪铺满</button>' +
+      '<button data-act="pl-ar" data-ar="fill">拉伸</button>' +
+      '<button data-act="pl-ar" data-ar="169">16:9</button>' +
+      '<button data-act="pl-ar" data-ar="43">4:3</button>' +
+    '</div>' +
+    '<div class="h5mt-mrow"><span>清晰度</span></div>' +
+    '<div class="h5mt-mrow" id="h5mt-q-row"><button data-act="pl-quality">打开清晰度列表</button></div>' +
+    '<div class="h5mt-mrow">' +
+      '<button data-act="pl-pip">后台播放（画中画）</button>' +
+    '</div>' +
+    '<div class="h5mt-mrow">' +
+      '<button data-act="pl-exit">退出接管（恢复站点播放器）</button>' +
+    '</div>';
+
+  var SHEET_ASPECT = '' +
+    '<div class="h5mt-pl-more-hd"><span>画面比例</span><button data-act="pl-more-close">✕</button></div>' +
+    '<div class="h5mt-mrow">' +
+      '<button data-act="pl-ar" data-ar="contain">适应</button>' +
+      '<button data-act="pl-ar" data-ar="cover">裁剪铺满</button>' +
+      '<button data-act="pl-ar" data-ar="fill">拉伸</button>' +
+      '<button data-act="pl-ar" data-ar="169">16:9</button>' +
+      '<button data-act="pl-ar" data-ar="43">4:3</button>' +
+    '</div>';
+
   function moreWrap() { return playerEl ? qs('.h5mt-more-wrap', playerEl) : null; }
   function moreOpen() { var w = moreWrap(); return !!(w && !w.hidden); }
-  function openMore() {
+  function fillMore(html) {
     var w = moreWrap();
     if (!w) return;
+    var box = w.querySelector('.h5mt-pl-more');
+    if (box) box.innerHTML = html;
     w.hidden = false;
-    setAspect(cfg.aspect || 'contain');
     showPlayerUi();
   }
+  function openMore() { fillMore(SHEET_MORE); setAspect(cfg.aspect || 'contain'); }
+  function openAspect() { fillMore(SHEET_ASPECT); setAspect(cfg.aspect || 'contain'); }
   function closeMore() { var w = moreWrap(); if (w) w.hidden = true; }
+
+  /* ================== 清晰度 ================== */
+
+  var QUAL_TEXT = /^\s*(\d{3,4}\s*[pP]|[248]K|高清|超清|超高清|标清|標清|藍光|蓝光|原画|原畫|自動|自动|低|中|高|流畅|流暢|UHD|FHD|HD|SD)\s*$/;
+
+  function siteQualityBtn() {
+    try {
+      var els = D.querySelectorAll('button, [role="button"], [tabindex], [class*="quality"], [class*="resolution"], [class*="definition"]');
+      for (var i = 0; i < els.length; i++) {
+        var el = els[i];
+        if (el.closest && el.closest('#h5mt-host')) continue;
+        var t = ((el.getAttribute && (el.getAttribute('aria-label') || el.getAttribute('title'))) || '') + ' ' + (el.textContent || '');
+        t = t.replace(/\s+/g, ' ').trim();
+        if (!t || t.length > 24) continue;
+        if (/清晰度|清晰度|畫質|画质|quality|resolution/i.test(t)) return el;
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function scanQualityDom() {
+    var out = [], seen = [];
+    var roots = [];
+    try {
+      roots = D.querySelectorAll('[class*="quality" i], [class*="resolution" i], [class*="definition" i], [role="menu"], [class*="gear"]');
+    } catch (e) {}
+    if (!roots.length) roots = [D.body];
+    for (var i = 0; i < roots.length; i++) {
+      var list = roots[i].querySelectorAll('button, [role="menuitem"], [role="option"], li, a, span');
+      for (var j = 0; j < list.length; j++) {
+        var el = list[j];
+        if (seen.indexOf(el) >= 0) continue;
+        seen.push(el);
+        if (el.closest && el.closest('#h5mt-host')) continue;
+        var t = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!t || t.length > 12) continue;
+        if (!QUAL_TEXT.test(t)) continue;
+        out.push(el);
+      }
+    }
+    return out;
+  }
+
+  var siteQOpts = [];
+  function openQualitySheet() {
+    // 1) 内置 hls.js 的清晰度档位
+    if (pl.hls && pl.hls.levels && pl.hls.levels.length > 1) {
+      var cur = pl.hls.currentLevel;
+      var h = '<div class="h5mt-pl-more-hd"><span>清晰度</span><button data-act="pl-more-close">✕</button></div><div class="h5mt-mrow">';
+      for (var i = 0; i < pl.hls.levels.length; i++) {
+        var lv = pl.hls.levels[i];
+        var hh = lv.height || (lv.attrs && lv.attrs.RESOLUTION ? parseInt(String(lv.attrs.RESOLUTION).split('x')[1], 10) : 0);
+        h += '<button data-act="hls-q" data-i="' + i + '" class="' + (i === cur ? 'on' : '') + '">' + (hh ? hh + 'P' : ('清晰度 ' + (i + 1))) + '</button>';
+      }
+      fillMore(h + '</div>');
+      return;
+    }
+    // 2) 站点自己的画质菜单：点开站点按钮 → 读选项 → 在我们的面板里列出来
+    var btn = siteQualityBtn();
+    if (!btn) return toast('未检测到清晰度选项');
+    fillMore('<div class="h5mt-pl-more-hd"><span>清晰度</span><button data-act="pl-more-close">✕</button></div><div class="h5mt-empty">正在读取站点清晰度…</div>');
+    try { btn.click(); } catch (e) {}
+    setTimeout(function () {
+      var opts = scanQualityDom();
+      siteQOpts = opts;
+      try { btn.click(); } catch (e) {}     // 关掉站点菜单
+      var h2 = '<div class="h5mt-pl-more-hd"><span>清晰度</span><button data-act="pl-more-close">✕</button></div><div class="h5mt-mrow">';
+      if (!opts.length) { h2 += '<div class="h5mt-empty">站点没有可读取的清晰度选项</div>'; }
+      for (var k = 0; k < opts.length; k++) {
+        var el = opts[k];
+        var on = (el.classList && (el.classList.contains('on') || el.classList.contains('active') || el.classList.contains('selected'))) || el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-selected') === 'true';
+        h2 += '<button data-act="site-q" data-i="' + k + '" class="' + (on ? 'on' : '') + '">' + esc((el.textContent || '').replace(/\s+/g, ' ').trim()) + '</button>';
+      }
+      fillMore(h2 + '</div>');
+    }, 350);
+  }
+
+  var qBtnChecked = 0;
+  function refreshQualityBtn() {
+    var qb = playerEl && qs('[data-act="pl-quality"]', playerEl);
+    if (!qb) return;
+    var now = Date.now();
+    if (now - qBtnChecked < 1500) return;
+    qBtnChecked = now;
+    var has = (pl.hls && pl.hls.levels && pl.hls.levels.length > 1) || !!siteQualityBtn();
+    qb.hidden = !has;
+  }
 
   var HLS_CDN = [
     'https://registry.npmmirror.com/hls.js/1.5.20/files/dist/hls.min.js',
@@ -1366,6 +1493,7 @@
     var rb = qs('[data-act="pl-rate"]', playerEl);
     if (rb) rb.textContent = rateText(cfg.rate);
     syncVolUi();
+    refreshQualityBtn();
     if (cfg.rate && Math.abs((v.playbackRate || 1) - cfg.rate) > 0.01) { try { v.playbackRate = cfg.rate; } catch (e) {} }
   }
   var VOL_ICO_ON = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3z"/><path fill="currentColor" d="M16.5 12a4.5 4.5 0 00-2.5-4v8a4.5 4.5 0 002.5-4zM14 3.2v2.1a6.8 6.8 0 010 13.4v2.1a8.9 8.9 0 000-17.6z"/></svg>';
@@ -2019,6 +2147,11 @@
   .h5mt-pl-ctl button { flex: 0 0 auto !important; min-height: 42px !important; height: 42px; padding: 0 12px !important;
     background: rgba(255,255,255,.14) !important; border: none !important; border-radius: 21px !important;
     color: #fff !important; font-size: 14px !important; }
+  .h5mt-pl-ctl button[hidden] { display: none !important; }
+  .h5mt-pl-ctl button.h5mt-ico { width: 40px !important; min-width: 40px !important; padding: 0 !important;
+    display: inline-flex !important; align-items: center !important; justify-content: center !important; }
+  .h5mt-pl-ctl button.h5mt-ico svg { display: block; }
+  .h5mt-pl-ctl button.h5mt-ico[data-act="pl-quality"] { font-size: 12px !important; letter-spacing: -.02em; }
   .h5mt-pl-seek { flex: 1 1 auto !important; min-width: 30px; min-height: 0 !important; height: 26px; padding: 0 !important;
     border: none !important; background: transparent !important; accent-color: #4ea1ff; }
   .h5mt-pl-eps { z-index: 4; position: fixed; inset: 0; background: rgba(12,12,14,.97);
@@ -2163,8 +2296,10 @@
           '</div>' +
           '<span class="h5mt-pl-spacer"></span>' +
           '<button data-act="pl-rate">1x</button>' +
-          '<button data-act="pl-pip">画中画</button>' +
-          '<button data-act="pl-full" aria-label="全屏">⛶</button>' +
+          '<button data-act="pl-quality" class="h5mt-ico" hidden aria-label="清晰度" title="清晰度">HD</button>' +
+          '<button data-act="pl-pip" class="h5mt-ico" aria-label="画中画" title="画中画">' + ICON_PIP + '</button>' +
+          '<button data-act="pl-crop" class="h5mt-ico" aria-label="画面比例" title="画面比例">' + ICON_CROP + '</button>' +
+          '<button data-act="pl-full" class="h5mt-ico" aria-label="全屏" title="全屏">' + ICON_FULL + '</button>' +
         '</div>' +
       '</div>' +
       '<div class="h5mt-pl-eps" hidden>' +
@@ -2172,29 +2307,8 @@
         '<div class="h5mt-lines"></div>' +
         '<div class="h5mt-pl-eps-list"></div>' +
       '</div>' +
-      '<div class="h5mt-more-wrap" hidden>' +
-        '<div class="h5mt-pl-more">' +
-          '<div class="h5mt-pl-more-hd"><span>更多</span><button data-act="pl-more-close">✕</button></div>' +
-          '<div class="h5mt-mrow">' +
-            '<button data-act="pl-download">下载视频</button>' +
-            '<button data-act="pl-copylink">复制视频链接</button>' +
-          '</div>' +
-          '<div class="h5mt-mrow"><span>画面比例</span></div>' +
-          '<div class="h5mt-mrow">' +
-            '<button data-act="pl-ar" data-ar="contain">适应</button>' +
-            '<button data-act="pl-ar" data-ar="cover">裁剪铺满</button>' +
-            '<button data-act="pl-ar" data-ar="fill">拉伸</button>' +
-            '<button data-act="pl-ar" data-ar="169">16:9</button>' +
-            '<button data-act="pl-ar" data-ar="43">4:3</button>' +
-          '</div>' +
-          '<div class="h5mt-mrow">' +
-            '<button data-act="pl-pip">后台播放（画中画）</button>' +
-          '</div>' +
-          '<div class="h5mt-mrow">' +
-            '<button data-act="pl-exit">退出接管（恢复站点播放器）</button>' +
-          '</div>' +
-        '</div>' +
-      '</div>';
+      '<div class="h5mt-more-wrap" hidden><div class="h5mt-pl-more"></div></div>'
+    ;
     sh.appendChild(playerEl);
     plVideo = qs('.h5mt-pl-video', playerEl);
     bindPlayerGestures();
@@ -2666,6 +2780,21 @@
       case 'pl-exit': closePlayer(); break;
       case 'pl-more': if (moreOpen()) closeMore(); else openMore(); break;
       case 'pl-more-close': closeMore(); break;
+      case 'pl-crop': if (moreOpen()) closeMore(); else openAspect(); break;
+      case 'pl-quality': openQualitySheet(); break;
+      case 'hls-q': {
+        var qi = +el.getAttribute('data-i');
+        try { if (pl.hls) pl.hls.currentLevel = qi; } catch (e) {}
+        closeMore();
+        toast('清晰度已切换');
+        break;
+      }
+      case 'site-q': {
+        var se = siteQOpts[+el.getAttribute('data-i')];
+        if (se) { try { se.click(); } catch (e) {} toast('清晰度：' + (se.textContent || '').trim()); }
+        closeMore();
+        break;
+      }
       case 'pl-ar': setAspect(el.getAttribute('data-ar')); break;
       case 'pl-mute':
         if (plVideo) { plVideo.muted = !plVideo.muted; updatePlayerUi(); }
