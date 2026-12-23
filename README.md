@@ -2,6 +2,8 @@
 
 > 本人自用的用户脚本，由 AI 生成，按需取用。不保证长期维护，改版适配可能滞后。
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
 两个针对手机浏览器的 Violentmonkey / Tampermonkey 脚本：
 
 | 脚本 | 作用 |
