@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         H5 视频工具箱（手机版）
 // @namespace    https://eta.local/h5-video-tools-mobile
-// @version      2.7.0
+// @version      2.8.1
 // @description  手机浏览器视频增强：接管站点播放器（MacCMS player_aaaa 直链 + hls.js）换成自带播放界面与选集、播放器手势（双击播放暂停 / 左右滑动调进度 / 上下滑动调亮度与音量 / 长按 2x / 双指缩放）、更多面板（下载 / 复制链接 / 画面比例 / 画中画）、倍速与进度记忆、媒体地址提取与下载；支持 iframe 与 Shadow DOM 里的视频；站点启用/排除可配置｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        *://*/*
@@ -820,45 +820,116 @@
       return /\d/.test(cu.pathname) && /\d/.test(hu.pathname);
     } catch (e) { return false; }
   }
+  // 常见主题的选集容器（快路径；命中即用）
+  var EP_CONTAINERS = [
+    '.pbs-vod-player__eps-list a', '.pbs-vod-player__eps-item a',
+    '.stui-play__list a', '.stui-content__playlist a', 'ul.stui-play__list a',
+    '.stui-content__playlist', '.play-content .play-item a', '.play-item.cont a',
+    '.play-item a', '.playlist a[href]', 'ul.playlist a',
+    '.vod-playlist a', '.episode-list a', '.anthology a', '.playlist-content a',
+    '.playlist-panel a', '.ep-list a', '.eps-list a', '.episode a', '.episodes a',
+    '.juji-list a', '.juji a', '.ji-list a', '.jishu a', '.jishu-list a',
+    '.vip-eps a', '.video-eps a', '.series-list a', '.series-episodes a',
+    '.detail-play-list a', '.play-list a', '.playlist-box a', '.playlist-content a',
+    '.episode-list__item a', '.episode-item a', '.ep-item a',
+    '[class*="episode"] a', '[class*="ep-list"] a', '[class*="playlist"] a',
+    '[class*="play-list"] a', '[class*="ji-list"] a', '[class*="juji"] a',
+    '[class*="bofang"] a', '[class*="anthology"] a', '[class*="series"] a',
+    '.mac_ulog + div a', '.bfdz a'
+  ];
+
+  function epLabelOf(a, idx) {
+    var txt = (a.textContent || '').replace(/\s+/g, ' ').trim();
+    if (!txt) txt = (a.getAttribute('title') || '').trim();
+    if (!txt) txt = '第' + (idx + 1) + '集';
+    return txt.slice(0, 32);
+  }
+
+  function looksLikeEpisode(a, href) {
+    var txt = (a.textContent || '').trim();
+    if (/第\s*\d+\s*[集话話期回]|^\s*(EP|Ep|ep|E|e)?\s*\d{1,4}\s*$/.test(txt)) return true;
+    if (/\d/.test(href)) return true; // 集数在 URL 里（.../nid/3 或 /xxx-3.html）
+    return false;
+  }
+
   function collectEpisodes() {
-    var out = [], seen = {};
     var curN = normalizeUrl(location.href);
-    var groups = [
-      '.pbs-vod-player__eps-list a', '.pbs-vod-player__eps-item a',
-      '.stui-play__list a', '.stui-content__playlist a', 'ul.stui-play__list a',
-      '.play-content .play-item a', '.play-item.cont a',
-      'ul.playlist a', '.playlist a[href]',
-      '.vod-playlist a', '.episode-list a', '.anthology a', '.playlist-content a'
-    ];
+    var curIds = urlIds(location.href);
+    var out = [], seen = {};
+
+    // 整页候选链接（排除脚本自己的 UI、导航、页脚）
+    var all = [];
+    try {
+      var raw = D.querySelectorAll('a[href]');
+      for (var i = 0; i < raw.length; i++) {
+        var a = raw[i];
+        if (!a || !a.href) continue;
+        if (a.closest && a.closest('#h5mt-host, nav, header, footer')) continue;
+        all.push(a);
+      }
+    } catch (e) {}
+
+    // 已知选集容器（快路径）
     var nodes = [];
-    for (var g = 0; g < groups.length; g++) {
+    for (var g = 0; g < EP_CONTAINERS.length; g++) {
       try {
-        var ns = D.querySelectorAll(groups[g]);
-        for (var i = 0; i < ns.length; i++) nodes.push(ns[i]);
+        var ns = D.querySelectorAll(EP_CONTAINERS[g]);
+        for (var k = 0; k < ns.length; k++) nodes.push(ns[k]);
       } catch (e) {}
     }
-    if (!nodes.length) {
-      try {
-        var as = D.querySelectorAll('a[href*="/vod/play/"], a[href*="nid="], a[href*="/play/"]');
-        for (var j = 0; j < as.length; j++) nodes.push(as[j]);
-      } catch (e) {}
+
+    // 目标剧集 id：优先当前 URL；否则取全页出现最多的 id（≥2 次），用来兜住没有 id 的页面
+    var target = (curIds && curIds.id) ? curIds : null;
+    if (!target) {
+      var cnt = {}, best = null, bestN = 1;
+      for (var m = 0; m < all.length; m++) {
+        var id = urlIds(all[m].href);
+        if (!id || !id.id) continue;
+        var key = id.id;
+        cnt[key] = (cnt[key] || 0) + 1;
+        if (cnt[key] > bestN) { bestN = cnt[key]; best = id; }
+      }
+      if (best) target = best;
     }
-    var push = function (a, strict) {
-      var href = a && a.href;
-      if (!href) return;
-      href = href.split('#')[0];
-      if (seen[href]) return;
-      if (strict && !sameCollection(href)) return;
-      if (!strict && urlIds(href) && urlIds(location.href) && urlIds(href).id && urlIds(href).id !== urlIds(location.href).id) return;
-      var label = (a.textContent || '').replace(/\s+/g, ' ').trim() || ('第' + (out.length + 1) + '集');
-      seen[href] = 1;
-      out.push({ href: href, label: label, cur: normalizeUrl(href) === curN });
+
+    var sameDir = function (href) {
+      try {
+        var cu = new URL(location.href), hu = new URL(href, location.href);
+        return cu.pathname.replace(/[^\/]+$/, '') === hu.pathname.replace(/[^\/]+$/, '');
+      } catch (e) { return false; }
     };
-    for (var k = 0; k < nodes.length; k++) push(nodes[k], true);
-    if (!out.length) {
-      // 严格过滤没命中时，放宽到「选集容器里的链接」全部收下（仍排除明显别的剧）
-      for (var k2 = 0; k2 < nodes.length; k2++) push(nodes[k2], false);
-    }
+
+    var classify = function (a, href) {
+      var hi = urlIds(href);
+      if (target && target.id) {
+        if (hi && hi.id) {
+          if (hi.id !== target.id) return false;
+          if (target.sid && hi.sid && hi.sid !== target.sid) return false;
+          return true;
+        }
+        // 链接本身没 id：只接受同目录 + 像集数的
+        if (!sameDir(href)) return false;
+        return looksLikeEpisode(a, href);
+      }
+      return sameCollection(href) || (sameDir(href) && looksLikeEpisode(a, href));
+    };
+
+    var push = function (a) {
+      if (!a) return false;
+      var href = a.href;
+      if (!href) return false;
+      href = String(href).split('#')[0];
+      if (!href || href.indexOf('javascript:') === 0) return false;
+      if (seen[href]) return false;
+      if (!classify(a, href)) return false;
+      seen[href] = 1;
+      out.push({ href: href, label: epLabelOf(a, out.length), cur: normalizeUrl(href) === curN });
+      return true;
+    };
+
+    // 选集容器优先（顺序贴近页面排版），再补整页其它同剧链接
+    for (var k2 = 0; k2 < nodes.length; k2++) push(nodes[k2]);
+    for (var j = 0; j < all.length; j++) push(all[j]);
     return out;
   }
   function setEpisodes(eps) {
