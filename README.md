@@ -170,7 +170,8 @@
 
 - 站点原播放器容器加 `.h5mt-taken`（`visibility: hidden`），原控件的播放按钮、进度条全部不再显示。
 - 我们的播放器（自带 `<video>` + hls.js + 控制条 + 选集）**锚定在原播放器的位置上**（`topRect` / `findStage` 取容器矩形，`resize` / `scroll` / 轮询同步），页面布局不变。
-- 顶栏：标题（`vod_name · 第N集`）、选集、⋮ 更多（按钮 46px 大号触控区，离屏幕边缘留 16px）。播放器内不设退出按钮。
+- 站点播放器若是**跨域 iframe**（如 `#skrplayer`），同样能被识别为舞台：把 iframe（或容器）当锚点，接管时把 iframe 的 `src` 换成 `about:blank` 停掉站点播放器免得双声道，退出接管时恢复原 `src`。
+- 顶栏：标题（`vod_name · 线路名 · 第N集`）、选集、⋮ 更多（按钮 46px 大号触控区，离屏幕边缘留 16px）。播放器内不设退出按钮。
 - 中央三键：⟲10 快退 10 秒、▶/❚❚ 播放暂停、⟳10 快进 10 秒。
 - 底栏：当前时间、进度条、总时长；右下 倍速 / 画中画 / ⛶ 全屏。
 - **音量条**：底栏左侧一条紧凑的横条（最大宽 150px）：喇叭图标点按静音，滑条拖动调音量；窗口和全屏共用同一条控制栏，全屏时同样可用。
@@ -186,7 +187,7 @@
   - 非 MacCMS 站点：取 `<video>.currentSrc` 直链或用抓到的媒体地址（媒体地址列表里每条都有「内置播放」）。
   - m3u8 用 hls.js 播放（从 3 个 CDN 懒加载：npmmirror → jsdelivr → unpkg，失败自动切换），不支持时退回浏览器原生 HLS。
 - **播放进度记忆**：按「站点 + 剧集 id + 线路 + 集数」记录每集看到的位置，下次打开自动续播（片尾 3 秒内不记，30 天过期，播完自动清除）。
-- **选集**：不依赖固定容器 class —— 先扫 40 多个常见主题选集容器（`.pbs-vod-player__eps-list`、`.stui-play__list`、`.play-content .play-item`、`ul.playlist`、`[class*="episode"]`、`[class*="playlist"]`、`[class*="ji-list"]` …），容器没命中就直接整页扫 `a[href]`，按 URL 里的剧集 id / 线路 sid 归到同一部剧；当前 URL 没有 id 时取全页出现最多的 id 作为目标，导航 / 页脚 / 脚本自身 UI 里的链接会被排除。支持 `/vod/play/id/259/sid/1/nid/1.html`、`/play/10161-1-1.html`、`/vodplay/…`、`?id=&sid=&nid=` 等格式。以宫格列在面板和播放器里；点了直接 `fetch` 目标页解析 `player_aaaa` 换流，不刷新整页，成功后 `history.replaceState` 同步地址栏（失败自动退化为普通跳转）。播完自动下一集。
+- **选集 / 线路**：不依赖固定容器 class —— 先扫 40 多个常见主题选集容器（`.pbs-vod-player__eps-list`、`.stui-play__list`、`.play-content .play-item`、`ul.playlist`、`[class*="episode"]`、`[class*="playlist"]`、`[class*="ji-list"]` …），容器没命中就直接整页扫 `a[href]`，按 URL 里的剧集 id / 线路 sid 归到同一部剧，再把同一部剧的链接按 sid 分组得到「线路」列表（线路名取自页面的线路 tab 的 `title`/文字）。当前 URL 没有 id 时取全页出现最多的 id 作为目标；上/下集、展开/收起、排序等导航链接与空 `href`、`javascript:` 链接会被剔除，线路 tab 的链接只用来取线路名不算一集。支持 `/vod/play/id/259/sid/1/nid/1.html`、`/play/10161-1-1.html`、`/vodplay/294406-5-1/`、`?id=&sid=&nid=` 等格式。选集面板顶部是一排线路按钮，点线路即切到该线路的分集；播放中切线路会 `fetch` 新线路同一集继续播放。分集以宫格列在面板和播放器里；点了直接 `fetch` 目标页解析 `player_aaaa` 换流，不刷新整页，成功后 `history.replaceState` 同步地址栏（失败自动退化为普通跳转）。播完自动下一集。
 - **叠加控制条（可选，默认关闭）**：给不开接管模式的站点用，贴着你正在看的 `<video>` 底边：左侧 ▶ + 当前时间，中间进度条 + 总时长，右侧倍速、⛶ 全屏、⋯ 更多。开启后才隐藏原生控件；默认关闭以免与站点自己的控件重叠。
   - 点画面任意处切换控制条显示 / 隐藏；播放 3.2 秒后自动淡出，暂停时保持常显；拖动进度时不会误隐藏。
   - 控件条坐标做了 iframe 穿透换算（`frameElement` 累加偏移），播放器在 iframe 里也不会错位。
@@ -227,6 +228,8 @@
 - 播放器手势仅在「接管播放器」与「内置播放器」内生效；普通站点（叠加控制条）只支持双击手势与捏合缩放。
 - 画中画、投屏、后台播放依赖浏览器能力，Chrome / Edge 手机版不支持时可忽略该按钮。
 - 接管模式依赖能拿到直链（`player_aaaa.url`）；B站 / YouTube / 抖音这类 MSE 流站点不走接管，保留各自原生播放器。
+- 部分 MacCMS 主题会把 `player_aaaa.url` 混淆（`encrypt=1/2`：base64、base64 后再 urlencode），脚本会自动解码；若遇到其它加密方式只能退回站点自带的 iframe 播放器。
+- 跨域 iframe 内部无法读取，拿不到直链时只能放弃接管（不会破坏页面）。
 - 站点若改版换了播放器容器的 class（当前优先 `#pbs-mac-player-host`、`.pbs-vod-player`、`.mac-player`），会自动回退到 `findStage(video)` 的父级几何匹配。
 
 ---
