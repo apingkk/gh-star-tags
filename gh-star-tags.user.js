@@ -1,0 +1,595 @@
+// ==UserScript==
+// @name         GitHub 星标分类（标签管理）
+// @namespace    https://eta.local/gh-star-tags
+// @version      2.1.1
+// @description  给 GitHub 星标仓库打标签分类；支持坚果云 WebDAV 同步（手动上传/下载/合并）｜AI 生成的自用脚本
+// @author       Eta (AI 生成)
+// @match        https://github.com/*
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_xmlhttpRequest
+// @connect      dav.jianguoyun.com
+// @connect      jianguoyun.com
+// @run-at       document-idle
+// ==/UserScript==
+
+(function () {
+  'use strict';
+  // AI 生成的自用脚本，仅供个人使用与参考，不保证长期维护。
+  if (!/^https:\/\/github\.com\//.test(location.href)) return;
+
+  var KEY = 'gh_star_tags_v1';
+  var SYNC_KEY = 'gh_star_tags_sync_v1';
+  var state = GM_getValue(KEY, { tags: [], map: {} });
+  if (!state || typeof state !== 'object') state = { tags: [], map: {} };
+  if (!Array.isArray(state.tags)) state.tags = [];
+  if (!state.map || typeof state.map !== 'object') state.map = {};
+
+  var syncCfg = GM_getValue(SYNC_KEY, {
+    url: 'https://dav.jianguoyun.com/dav/gh-star-tags.json',
+    user: '',
+    pass: '',
+    autoMerge: false,
+    lastSync: 0
+  });
+
+  function save() { GM_setValue(KEY, state); }
+  function saveCfg() { GM_setValue(SYNC_KEY, syncCfg); }
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function utf8ToB64(str) {
+    var bytes = new TextEncoder().encode(str);
+    var bin = '';
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+  function toast(msg) {
+    var d = document.createElement('div');
+    d.textContent = msg;
+    d.style.cssText = 'position:fixed;left:50%;bottom:80px;transform:translateX(-50%);z-index:2147483647;background:#1f2328;color:#fff;padding:8px 14px;border-radius:8px;font-size:13px;box-shadow:0 4px 16px rgba(0,0,0,.35);max-width:80vw;';
+    document.documentElement.appendChild(d);
+    setTimeout(function () { d.remove(); }, 2600);
+  }
+
+  var RESERVED = {
+    login: 1, logout: 1, join: 1, settings: 1, notifications: 1, explore: 1, topics: 1,
+    marketplace: 1, sponsors: 1, stars: 1, new: 1, organizations: 1, pricing: 1,
+    features: 1, security: 1, enterprise: 1, events: 1, about: 1, site: 1, contact: 1,
+    pulls: 1, issues: 1, codespaces: 1, dashboard: 1, search: 1, collections: 1,
+    trending: 1, orgs: 1, users: 1, apps: 1, account: 1, discussions: 1
+  };
+
+  function currentRepo() {
+    var m = location.pathname.match(/^\/([^\/]+)\/([^\/]+)\/?$/);
+    if (!m) return null;
+    if (RESERVED[m[1].toLowerCase()]) return null;
+    return m[1] + '/' + m[2];
+  }
+
+  // ---------- 同步核心 ----------
+  function normalizeState(o) {
+    if (!o || typeof o !== 'object') return { tags: [], map: {} };
+    var r = { tags: [], map: {} };
+    if (Array.isArray(o.tags)) r.tags = o.tags.filter(function (t) { return typeof t === 'string' && t; });
+    if (o.map && typeof o.map === 'object') {
+      Object.keys(o.map).forEach(function (repo) {
+        var arr = o.map[repo];
+        if (!Array.isArray(arr)) return;
+        var clean = [];
+        arr.forEach(function (t) { if (typeof t === 'string' && t && clean.indexOf(t) === -1) clean.push(t); });
+        if (!clean.length) return;
+        clean.forEach(function (t) { if (r.tags.indexOf(t) === -1) r.tags.push(t); });
+        r.map[repo] = clean;
+      });
+    }
+    return r;
+  }
+
+  function mergeStates(a, b) {
+    var A = normalizeState(a), B = normalizeState(b);
+    var out = { tags: A.tags.slice(), map: {} };
+    B.tags.forEach(function (t) { if (out.tags.indexOf(t) === -1) out.tags.push(t); });
+    var repos = {};
+    Object.keys(A.map).forEach(function (r) { repos[r] = 1; });
+    Object.keys(B.map).forEach(function (r) { repos[r] = 1; });
+    Object.keys(repos).forEach(function (r) {
+      var t = [];
+      (A.map[r] || []).concat(B.map[r] || []).forEach(function (x) { if (t.indexOf(x) === -1) t.push(x); });
+      if (t.length) out.map[r] = t;
+    });
+    return out;
+  }
+
+  function targetUrl() {
+    var url = (syncCfg.url || '').trim();
+    if (!url) return '';
+    url = url.split('?')[0];
+    // 纠正常见写法：缺协议 / 缺 /dav/ / 多个斜杠
+    if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+    url = url.replace(/([^:]\/)\/+/g, '$1');
+    if (/dav\.jianguoyun\.com/i.test(url) && !/\/dav\//i.test(url)) {
+      url = url.replace(/(dav\.jianguoyun\.com)(\/?)/i, '$1/dav/');
+    }
+    if (/\/$/.test(url)) url += 'gh-star-tags.json';
+    if (!/\.json$/i.test(url)) url += '/gh-star-tags.json';
+    return url;
+  }
+
+  function davDir(u) {
+    return u.replace(/[^\/]*$/, '');
+  }
+
+  // 通用请求：cb(err, text, status)
+  function davRequest(method, url, body, cb) {
+    if (!url) { cb('请先在同步设置里填写 WebDAV 地址'); return; }
+    if (!syncCfg.user || !syncCfg.pass) { cb('请先填写坚果云账号和应用密码'); return; }
+    GM_xmlhttpRequest({
+      method: method,
+      url: url,
+      headers: {
+        'Authorization': 'Basic ' + utf8ToB64(syncCfg.user + ':' + syncCfg.pass),
+        'Content-Type': 'application/json; charset=utf-8'
+      },
+      data: body || undefined,
+      timeout: 30000,
+      onload: function (res) {
+        if (res.status >= 200 && res.status < 300) cb(null, res.responseText || '', res.status);
+        else if (res.status === 401) cb('账号或应用密码错误（401）。注意要用坚果云「应用密码」，不是登录密码', '', res.status);
+        else cb('HTTP ' + res.status + ' ' + (res.statusText || ''), '', res.status);
+      },
+      onerror: function () { cb('网络错误，请检查网络或地址'); },
+      ontimeout: function () { cb('请求超时'); }
+    });
+  }
+
+  function ensureDir(url, cb) {
+    // MKCOL 创建父目录（坚果云要求目录已存在，否则 PUT 返回 404/409）
+    var dir = davDir(url);
+    if (!dir || !/\/dav\//i.test(dir)) { cb(null); return; }
+    davRequest('MKCOL', dir, null, function (err, _t, status) {
+      if (err && status !== 405 && status !== 301) {
+        // 405 = 已存在，忽略
+        cb(null);
+        return;
+      }
+      cb(null);
+    });
+  }
+
+  function pullRemote(cb) {
+    var url = targetUrl();
+    davRequest('GET', url, null, function (err, text, status) {
+      if (status === 404) { cb('__NOT_FOUND__'); return; }
+      if (err) { cb(err); return; }
+      try {
+        var obj = JSON.parse(text);
+        cb(null, normalizeState(obj));
+      } catch (e) { cb('云端文件不是有效 JSON'); }
+    });
+  }
+
+  function pushRemote(st, cb) {
+    var url = targetUrl();
+    var body = JSON.stringify(normalizeState(st), null, 1);
+    davRequest('PUT', url, body, function (err, _t, status) {
+      if (!err) {
+        syncCfg.lastSync = Date.now();
+        saveCfg();
+        cb(null);
+        return;
+      }
+      if (status === 404 || status === 409) {
+        // 404/409 多半是父目录不存在：MKCOL 后重试一次
+        ensureDir(url, function () {
+          davRequest('PUT', url, body, function (err2) {
+            if (err2) { cb(err2); return; }
+            syncCfg.lastSync = Date.now();
+            saveCfg();
+            cb(null);
+          });
+        });
+        return;
+      }
+      cb(err);
+    });
+  }
+
+  function doUpload(cb) {
+    pushRemote(state, function (err) {
+      if (err) { cb('上传失败：' + err); return; }
+      cb(null, '已上传（' + Object.keys(state.map).length + ' 个仓库）');
+    });
+  }
+
+  function doDownload(cb) {
+    pullRemote(function (err, remote) {
+      if (err === '__NOT_FOUND__') { cb('云端还没有这个文件，先点一次上传'); return; }
+      if (err) { cb('下载失败：' + err); return; }
+      state = mergeStates(remote, remote); // 规范化
+      save();
+      syncCfg.lastSync = Date.now();
+      saveCfg();
+      cb(null, '已用云端数据覆盖本地（' + Object.keys(state.map).length + ' 个仓库）');
+    });
+  }
+
+  function doMerge(cb) {
+    pullRemote(function (err, remote) {
+      if (err === '__NOT_FOUND__') {
+        pushRemote(state, function (e2) {
+          if (e2) cb('云端无文件且上传失败：' + e2);
+          else cb(null, '云端无文件，已把本地数据上传');
+        });
+        return;
+      }
+      if (err) { cb('下载失败：' + err); return; }
+      var merged = mergeStates(state, remote);
+      state = merged;
+      save();
+      pushRemote(state, function (e2) {
+        if (e2) { cb('合并后上传失败：' + e2); return; }
+        cb(null, '合并完成，共 ' + Object.keys(state.map).length + ' 个仓库（本地 ∪ 云端）');
+      });
+    });
+  }
+
+  // ---------- 影子 DOM 容器 ----------
+  var host = null, shadow = null;
+  function getShadow() {
+    if (shadow) return shadow;
+    host = document.createElement('div');
+    host.id = 'ghst-host';
+    host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483000;';
+    shadow = host.attachShadow({ mode: 'open' });
+    shadow.innerHTML = '<style>' +
+      '.mask{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;pointer-events:auto;padding:16px;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}' +
+      '.panel{background:#fff;color:#1f2328;border:1px solid #d0d7de;border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.3);max-width:520px;width:100%;max-height:82vh;display:flex;flex-direction:column;overflow:hidden}' +
+      '.hd{padding:12px 16px;border-bottom:1px solid #d0d7de;font-weight:600;display:flex;justify-content:space-between;align-items:center;gap:8px}' +
+      '.hd small{font-weight:400;color:#656d76;font-size:12px;word-break:break-all}' +
+      '.bd{padding:12px 16px;overflow:auto;display:flex;flex-direction:column;gap:10px}' +
+      '.ft{padding:10px 16px;border-top:1px solid #d0d7de;display:flex;justify-content:flex-end;gap:8px}' +
+      'button{cursor:pointer;font-size:13px;border-radius:6px;border:1px solid #d0d7de;background:#f6f8fa;color:#1f2328;padding:5px 12px}' +
+      'button:hover{background:#eaeef2}' +
+      'button.primary{background:#1f883d;border-color:#1a7f37;color:#fff}' +
+      'button.primary:hover{background:#1a7f37}' +
+      '.chips{display:flex;flex-wrap:wrap;gap:6px}' +
+      '.chip{display:inline-flex;align-items:center;gap:4px;border:1px solid #d0d7de;border-radius:999px;padding:2px 10px;font-size:12px;cursor:pointer;user-select:none;background:#fff}' +
+      '.chip.on{background:#0969da;border-color:#0969da;color:#fff}' +
+      'input[type=text],input[type=password]{padding:5px 8px;border:1px solid #d0d7de;border-radius:6px;font-size:13px;flex:1;min-width:0;color:#1f2328;background:#fff}' +
+      '.row{display:flex;gap:6px;align-items:center}' +
+      '.row label{font-size:12px;color:#656d76;width:70px;flex:none}' +
+      '.list{display:flex;flex-direction:column;gap:2px}' +
+      '.item{display:flex;gap:8px;align-items:center;padding:5px 4px;border-bottom:1px solid #eaeef2}' +
+      '.item a{color:#0969da;text-decoration:none;font-size:13px;flex:1;word-break:break-all}' +
+      '.item .tags{display:flex;gap:4px;flex-wrap:wrap}' +
+      '.item .tg{font-size:11px;background:#ddf4ff;border:1px solid #b6e3ff;border-radius:999px;padding:1px 7px;color:#0550ae}' +
+      '.muted{color:#656d76;font-size:12px}' +
+      '.ok{color:#1a7f37}' +
+      '.err{color:#cf222e}' +
+      '</style><div class="mask" style="display:none"><div class="panel"></div></div>';
+    document.documentElement.appendChild(host);
+    var mask = shadow.querySelector('.mask');
+    mask.addEventListener('click', function (e) { if (e.target === mask) closeModal(); });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') closeModal();
+    });
+    return shadow;
+  }
+
+  function closeModal() {
+    if (!shadow) return;
+    shadow.querySelector('.mask').style.display = 'none';
+    shadow.querySelector('.panel').innerHTML = '';
+  }
+
+  // ---------- 标签编辑弹窗 ----------
+  function openEditor(repo, afterSave) {
+    var s = getShadow();
+    var panel = s.querySelector('.panel');
+    panel.innerHTML =
+      '<div class="hd"><span>🏷 给仓库打标签<small><br>' + esc(repo) + '</small></span></div>' +
+      '<div class="bd">' +
+        '<div class="chips" id="tagchips"></div>' +
+        '<div class="row"><input type="text" id="newtag" placeholder="输入新标签名，回车添加"><button id="addtag">添加</button></div>' +
+        '<div class="muted">点标签切换选中状态，保存后生效</div>' +
+      '</div>' +
+      '<div class="ft"><button id="cancel">取消</button><button class="primary" id="save">保存</button></div>';
+    s.querySelector('.mask').style.display = 'flex';
+
+    var chipsBox = panel.querySelector('#tagchips');
+    var selected = (state.map[repo] || []).slice();
+
+    function renderChips() {
+      var all = state.tags.slice();
+      selected.forEach(function (t) { if (all.indexOf(t) === -1) all.push(t); });
+      if (!all.length) {
+        chipsBox.innerHTML = '<span class="muted">还没有标签，先在下面新建一个</span>';
+        return;
+      }
+      chipsBox.innerHTML = all.map(function (t) {
+        var on = selected.indexOf(t) !== -1;
+        return '<span class="chip' + (on ? ' on' : '') + '" data-t="' + esc(t) + '">' + esc(t) + '</span>';
+      }).join('');
+    }
+    renderChips();
+
+    chipsBox.addEventListener('click', function (e) {
+      var c = e.target.closest('.chip');
+      if (!c) return;
+      var t = c.getAttribute('data-t');
+      var i = selected.indexOf(t);
+      if (i === -1) selected.push(t); else selected.splice(i, 1);
+      renderChips();
+    });
+
+    function addTag() {
+      var inp = panel.querySelector('#newtag');
+      var v = (inp.value || '').trim();
+      if (!v) return;
+      if (state.tags.indexOf(v) === -1) state.tags.push(v);
+      if (selected.indexOf(v) === -1) selected.push(v);
+      inp.value = '';
+      renderChips();
+    }
+    panel.querySelector('#addtag').addEventListener('click', addTag);
+    panel.querySelector('#newtag').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); addTag(); }
+    });
+
+    panel.querySelector('#cancel').addEventListener('click', closeModal);
+    panel.querySelector('#save').addEventListener('click', function () {
+      if (selected.length) state.map[repo] = selected.slice();
+      else delete state.map[repo];
+      save();
+      refreshRepoButtons();
+      if (typeof afterSave === 'function') afterSave();
+      else closeModal();
+    });
+  }
+
+  // ---------- 同步设置弹窗 ----------
+  function openSyncSettings(after) {
+    var s = getShadow();
+    var panel = s.querySelector('.panel');
+    panel.innerHTML =
+      '<div class="hd"><span>☁ 坚果云 WebDAV 同步</span></div>' +
+      '<div class="bd">' +
+        '<div class="row"><label>WebDAV 地址</label><input type="text" id="su" value="' + esc(syncCfg.url || '') + '"></div>' +
+        '<div class="row"><label>账号</label><input type="text" id="suser" value="' + esc(syncCfg.user || '') + '" placeholder="坚果云登录邮箱"></div>' +
+        '<div class="row"><label>应用密码</label><input type="password" id="spass" value="' + esc(syncCfg.pass || '') + '" placeholder="在坚果云「安全选项」里生成的密码"></div>' +
+        '<div class="muted">地址示例：https://dav.jianguoyun.com/dav/gh-star-tags.json<br>在坚果云网页版 → 账户信息 → 安全选项 → 应用密码 里新增一个，可随时吊销。</div>' +
+        '<div class="muted" id="sstat"></div>' +
+        '<div class="row" style="flex-wrap:wrap">' +
+          '<button id="ssave">保存设置</button>' +
+          '<button id="sup" class="primary">上传到云端</button>' +
+          '<button id="sdown">从云端下载（覆盖本地）</button>' +
+          '<button id="smerge">合并同步</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="ft"><button id="sclose">关闭</button></div>';
+    s.querySelector('.mask').style.display = 'flex';
+
+    function stat(msg, cls) {
+      var el = panel.querySelector('#sstat');
+      if (!el) return;
+      el.textContent = msg || '';
+      el.className = 'muted ' + (cls || '');
+    }
+    if (syncCfg.lastSync) stat('上次同步：' + new Date(syncCfg.lastSync).toLocaleString(), 'ok');
+
+    function grab() {
+      syncCfg.url = (panel.querySelector('#su').value || '').trim();
+      syncCfg.user = (panel.querySelector('#suser').value || '').trim();
+      syncCfg.pass = (panel.querySelector('#spass').value || '');
+      saveCfg();
+    }
+
+    panel.querySelector('#ssave').addEventListener('click', function () { grab(); stat('设置已保存', 'ok'); });
+    panel.querySelector('#sclose').addEventListener('click', function () { closeModal(); if (after) after(); });
+    panel.querySelector('#sup').addEventListener('click', function () {
+      grab(); stat('上传中…');
+      doUpload(function (err, msg) {
+        if (err) { stat(err, 'err'); return; }
+        stat(msg, 'ok');
+        if (after) after();
+      });
+    });
+    panel.querySelector('#sdown').addEventListener('click', function () {
+      grab(); stat('下载中…');
+      doDownload(function (err, msg) {
+        if (err) { stat(err, 'err'); return; }
+        stat(msg, 'ok');
+        refreshRepoButtons();
+        if (after) after();
+      });
+    });
+    panel.querySelector('#smerge').addEventListener('click', function () {
+      grab(); stat('合并中…');
+      doMerge(function (err, msg) {
+        if (err) { stat(err, 'err'); return; }
+        stat(msg, 'ok');
+        refreshRepoButtons();
+        if (after) after();
+      });
+    });
+  }
+
+  // ---------- 管理面板 ----------
+  function openManager() {
+    var s = getShadow();
+    var panel = s.querySelector('.panel');
+    var activeTag = '';
+    var query = '';
+
+    function counts() {
+      var c = {};
+      Object.keys(state.map).forEach(function (r) {
+        (state.map[r] || []).forEach(function (t) { c[t] = (c[t] || 0) + 1; });
+      });
+      return c;
+    }
+
+    function listHtml() {
+      var q = query.trim().toLowerCase();
+      var repos = Object.keys(state.map).filter(function (r) {
+        if (activeTag && (state.map[r] || []).indexOf(activeTag) === -1) return false;
+        if (q && r.toLowerCase().indexOf(q) === -1) return false;
+        return true;
+      }).sort();
+      if (!repos.length) return '<div class="muted">没有符合条件的仓库</div>';
+      return repos.map(function (r) {
+        var ts = (state.map[r] || []).map(function (t) { return '<span class="tg">' + esc(t) + '</span>'; }).join('');
+        return '<div class="item"><a href="https://github.com/' + esc(r) + '" target="_blank" rel="noopener">' + esc(r) + '</a>' +
+          '<span class="tags">' + ts + '</span>' +
+          '<button data-edit="' + esc(r) + '">编辑</button>' +
+          '<button data-del="' + esc(r) + '">移除</button></div>';
+      }).join('');
+    }
+
+    function refreshList() {
+      var el = panel.querySelector('#list');
+      if (el) el.innerHTML = listHtml();
+    }
+
+    function render() {
+      var cnt = counts();
+      var tagsHtml = '<span class="chip' + (activeTag === '' ? ' on' : '') + '" data-tag="">全部（' + Object.keys(state.map).length + '）</span>';
+      tagsHtml += state.tags.map(function (t) {
+        return '<span class="chip' + (activeTag === t ? ' on' : '') + '" data-tag="' + esc(t) + '">' + esc(t) + '（' + (cnt[t] || 0) + '）</span>';
+      }).join('');
+      if (!state.tags.length) tagsHtml += '<span class="muted">还没有标签</span>';
+
+      panel.innerHTML =
+        '<div class="hd"><span>🏷 星标分类</span><button id="close">关闭</button></div>' +
+        '<div class="bd">' +
+          '<div class="chips" id="tagbar">' + tagsHtml + '</div>' +
+          '<div class="row"><input type="text" id="q" placeholder="搜索仓库 owner/repo" value="' + esc(query) + '"><button id="scan">扫描本页星标</button></div>' +
+          '<div class="list" id="list">' + listHtml() + '</div>' +
+          '<div class="row" style="flex-wrap:wrap"><button id="exp">导出 JSON</button><button id="imp">导入 JSON</button><button id="newt">新建标签</button><button id="sync">☁ 同步</button></div>' +
+          '<div class="muted">数据存在本机 GM 存储里，换浏览器请用同步或导出/导入。</div>' +
+        '</div>';
+      s.querySelector('.mask').style.display = 'flex';
+
+      panel.querySelector('#close').addEventListener('click', closeModal);
+      panel.querySelector('#q').addEventListener('input', function (e) {
+        query = e.target.value || '';
+        refreshList();
+      });
+      panel.querySelector('#tagbar').addEventListener('click', function (e) {
+        var c = e.target.closest('.chip');
+        if (!c) return;
+        activeTag = c.getAttribute('data-tag') || '';
+        render();
+      });
+      panel.querySelector('#newt').addEventListener('click', function () {
+        var v = prompt('新标签名');
+        if (!v) return;
+        v = v.trim();
+        if (v && state.tags.indexOf(v) === -1) { state.tags.push(v); save(); }
+        render();
+      });
+      panel.querySelector('#scan').addEventListener('click', function () {
+        var found = 0;
+        document.querySelectorAll('a[href]').forEach(function (a) {
+          var m = (a.getAttribute('href') || '').match(/^\/([^\/]+)\/([^\/]+)\/?$/);
+          if (m && !RESERVED[m[1].toLowerCase()]) {
+            var r = m[1] + '/' + m[2];
+            if (!state.map[r]) { state.map[r] = []; found++; }
+          }
+        });
+        save();
+        toast('已收集 ' + found + ' 个新仓库（未打标签）');
+        render();
+      });
+      panel.querySelector('#list').addEventListener('click', function (e) {
+        var ed = e.target.closest('[data-edit]');
+        if (ed) { openEditor(ed.getAttribute('data-edit'), render); return; }
+        var dl = e.target.closest('[data-del]');
+        if (dl) {
+          var r = dl.getAttribute('data-del');
+          if (confirm('移除 ' + r + ' 的全部标签？')) { delete state.map[r]; save(); render(); }
+        }
+      });
+      panel.querySelector('#exp').addEventListener('click', function () {
+        var txt = JSON.stringify(state, null, 1);
+        try {
+          navigator.clipboard.writeText(txt).then(function () { toast('已复制到剪贴板'); }, function () { prompt('复制失败，手动复制：', txt); });
+        } catch (e) { prompt('复制失败，手动复制：', txt); }
+      });
+      panel.querySelector('#imp').addEventListener('click', function () {
+        var txt = prompt('粘贴之前导出的 JSON');
+        if (!txt) return;
+        try {
+          var obj = JSON.parse(txt);
+          if (!Array.isArray(obj.tags) || !obj.map) throw new Error('格式不对');
+          state = normalizeState(obj); save(); render(); toast('导入成功：' + Object.keys(state.map).length + ' 个仓库');
+        } catch (err) { alert('导入失败：' + err.message); }
+      });
+      panel.querySelector('#sync').addEventListener('click', function () {
+        openSyncSettings(openManager);
+      });
+    }
+
+    render();
+  }
+
+  // ---------- 仓库页打标签按钮 ----------
+  function refreshRepoButtons() {
+    var repo = currentRepo();
+    if (!repo) return;
+    var btn = document.getElementById('ghst-tagbtn');
+    if (!btn) return;
+    var tags = state.map[repo] || [];
+    btn.textContent = tags.length ? '🏷 ' + tags.join(' / ') : '🏷 打标签';
+    btn.title = '给这个仓库加分类标签';
+    btn.style.background = tags.length ? '#ddf4ff' : '#f6f8fa';
+    btn.style.borderColor = tags.length ? '#b6e3ff' : '#d0d7de';
+    btn.style.color = tags.length ? '#0550ae' : '#1f2328';
+  }
+
+  function injectRepoButton() {
+    var repo = currentRepo();
+    if (!repo) return;
+    if (document.getElementById('ghst-tagbtn')) { refreshRepoButtons(); return; }
+
+    var starBtn = document.querySelector('#repo-stars-counter-star') ||
+      document.querySelector('button[aria-label*="Star"][id]') ||
+      document.querySelector('form[action$="/star"] button');
+    if (!starBtn) return;
+
+    var btn = document.createElement('button');
+    btn.id = 'ghst-tagbtn';
+    btn.style.cssText = 'position:fixed;right:14px;bottom:56px;z-index:2147483000;font-size:12px;padding:8px 12px;border-radius:999px;border:1px solid #d0d7de;background:#f6f8fa;color:#1f2328;box-shadow:0 2px 8px rgba(0,0,0,.2);cursor:pointer;max-width:46vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+    btn.addEventListener('click', function () { openEditor(repo); });
+    document.documentElement.appendChild(btn);
+    refreshRepoButtons();
+  }
+
+  // ---------- 悬浮入口 ----------
+  function ensureFab() {
+    if (document.getElementById('ghst-fab')) return;
+    var b = document.createElement('button');
+    b.id = 'ghst-fab';
+    b.textContent = '🏷 星标分类';
+    b.style.cssText = 'position:fixed;right:14px;bottom:14px;z-index:2147483000;font-size:12px;padding:8px 14px;border-radius:999px;border:1px solid #1f2328;background:#1f2328;color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.35);cursor:pointer;';
+    b.addEventListener('click', openManager);
+    document.documentElement.appendChild(b);
+  }
+
+  function tick() {
+    ensureFab();
+    injectRepoButton();
+  }
+
+  document.addEventListener('turbo:load', tick);
+  window.addEventListener('popstate', tick);
+  var lastPath = '';
+  setInterval(function () {
+    if (location.pathname !== lastPath) { lastPath = location.pathname; tick(); }
+    else tick();
+  }, 1000);
+  tick();
+})();
