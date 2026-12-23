@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         GitHub 星标分类（标签管理）
 // @namespace    https://eta.local/gh-star-tags
-// @version      2.2.0
-// @description  给 GitHub 星标仓库打标签分类；左侧垂直标签树、点击展开仓库；支持坚果云 WebDAV 同步｜AI 生成的自用脚本
+// @version      2.3.0
+// @description  给 GitHub 星标仓库打标签分类；左侧垂直标签树、标签排序管理、深浅色自适应、坚果云 WebDAV 同步｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        https://github.com/*
 // @grant        GM_getValue
@@ -20,6 +20,8 @@
 
   var KEY = 'gh_star_tags_v1';
   var SYNC_KEY = 'gh_star_tags_sync_v1';
+  var UI_KEY = 'gh_star_tags_ui_v1';
+
   var state = GM_getValue(KEY, { tags: [], map: {} });
   if (!state || typeof state !== 'object') state = { tags: [], map: {} };
   if (!Array.isArray(state.tags)) state.tags = [];
@@ -29,15 +31,20 @@
     url: 'https://dav.jianguoyun.com/dav/gh-star-tags.json',
     user: '',
     pass: '',
-    autoMerge: false,
     lastSync: 0
   });
+
+  var ui = GM_getValue(UI_KEY, { fab: true });
+  if (!ui || typeof ui !== 'object') ui = { fab: true };
+  if (typeof ui.fab !== 'boolean') ui.fab = true;
 
   function save() {
     GM_setValue(KEY, state);
     try { renderSidebar(); } catch (e) {}
   }
   function saveCfg() { GM_setValue(SYNC_KEY, syncCfg); }
+  function saveUi() { GM_setValue(UI_KEY, ui); }
+
   function esc(s) {
     return String(s).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
@@ -49,12 +56,15 @@
     for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
     return btoa(bin);
   }
+
   function toast(msg) {
+    var s = getShadow();
+    var box = s.querySelector('#toasts');
     var d = document.createElement('div');
+    d.className = 'toast';
     d.textContent = msg;
-    d.style.cssText = 'position:fixed;left:50%;bottom:80px;transform:translateX(-50%);z-index:2147483647;background:#1f2328;color:#fff;padding:8px 14px;border-radius:8px;font-size:13px;box-shadow:0 4px 16px rgba(0,0,0,.35);max-width:80vw;';
-    document.documentElement.appendChild(d);
-    setTimeout(function () { d.remove(); }, 2600);
+    box.appendChild(d);
+    setTimeout(function () { if (d.parentNode) d.parentNode.removeChild(d); }, 2600);
   }
 
   var RESERVED = {
@@ -70,6 +80,14 @@
     if (!m) return null;
     if (RESERVED[m[1].toLowerCase()]) return null;
     return m[1] + '/' + m[2];
+  }
+
+  function countsMap() {
+    var c = {};
+    Object.keys(state.map).forEach(function (r) {
+      (state.map[r] || []).forEach(function (t) { c[t] = (c[t] || 0) + 1; });
+    });
+    return c;
   }
 
   // ---------- 同步核心 ----------
@@ -110,7 +128,6 @@
     var url = (syncCfg.url || '').trim();
     if (!url) return '';
     url = url.split('?')[0];
-    // 纠正常见写法：缺协议 / 缺 /dav/ / 多个斜杠
     if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
     url = url.replace(/([^:]\/)\/+/g, '$1');
     if (/dav\.jianguoyun\.com/i.test(url) && !/\/dav\//i.test(url)) {
@@ -125,9 +142,8 @@
     return u.replace(/[^\/]*$/, '');
   }
 
-  // 通用请求：cb(err, text, status)
   function davRequest(method, url, body, cb) {
-    if (!url) { cb('请先在同步设置里填写 WebDAV 地址'); return; }
+    if (!url) { cb('请先在设置里填写 WebDAV 地址'); return; }
     if (!syncCfg.user || !syncCfg.pass) { cb('请先填写坚果云账号和应用密码'); return; }
     GM_xmlhttpRequest({
       method: method,
@@ -149,27 +165,17 @@
   }
 
   function ensureDir(url, cb) {
-    // MKCOL 创建父目录（坚果云要求目录已存在，否则 PUT 返回 404/409）
     var dir = davDir(url);
     if (!dir || !/\/dav\//i.test(dir)) { cb(null); return; }
-    davRequest('MKCOL', dir, null, function (err, _t, status) {
-      if (err && status !== 405 && status !== 301) {
-        // 405 = 已存在，忽略
-        cb(null);
-        return;
-      }
-      cb(null);
-    });
+    davRequest('MKCOL', dir, null, function () { cb(null); });
   }
 
   function pullRemote(cb) {
-    var url = targetUrl();
-    davRequest('GET', url, null, function (err, text, status) {
+    davRequest('GET', targetUrl(), null, function (err, text, status) {
       if (status === 404) { cb('__NOT_FOUND__'); return; }
       if (err) { cb(err); return; }
       try {
-        var obj = JSON.parse(text);
-        cb(null, normalizeState(obj));
+        cb(null, normalizeState(JSON.parse(text)));
       } catch (e) { cb('云端文件不是有效 JSON'); }
     });
   }
@@ -185,7 +191,6 @@
         return;
       }
       if (status === 404 || status === 409) {
-        // 404/409 多半是父目录不存在：MKCOL 后重试一次
         ensureDir(url, function () {
           davRequest('PUT', url, body, function (err2) {
             if (err2) { cb(err2); return; }
@@ -211,7 +216,7 @@
     pullRemote(function (err, remote) {
       if (err === '__NOT_FOUND__') { cb('云端还没有这个文件，先点一次上传'); return; }
       if (err) { cb('下载失败：' + err); return; }
-      state = mergeStates(remote, remote); // 规范化
+      state = remote;
       save();
       syncCfg.lastSync = Date.now();
       saveCfg();
@@ -229,8 +234,7 @@
         return;
       }
       if (err) { cb('下载失败：' + err); return; }
-      var merged = mergeStates(state, remote);
-      state = merged;
+      state = mergeStates(state, remote);
       save();
       pushRemote(state, function (e2) {
         if (e2) { cb('合并后上传失败：' + e2); return; }
@@ -241,62 +245,96 @@
 
   // ---------- 影子 DOM 容器 ----------
   var host = null, shadow = null;
+
+  var CSS =
+    ':host{--bg:#ffffff;--fg:#1f2328;--border:#d0d7de;--muted:#656d76;--hover:#f3f4f6;--accent:#0969da;' +
+    '--chip-bg:#ddf4ff;--chip-bd:#b6e3ff;--chip-fg:#0550ae;--danger:#cf222e;--ok:#1a7f37;' +
+    '--btn-bg:#f6f8fa;--btn-hover:#eaeef2;--btn-bd:#d0d7de;--mask:rgba(0,0,0,.45);' +
+    '--shadow:0 8px 30px rgba(0,0,0,.3);--sbar-shadow:2px 0 12px rgba(0,0,0,.12);--toast-bg:#1f2328;--toast-fg:#ffffff}' +
+    '@media (prefers-color-scheme: dark){:host{--bg:#0d1117;--fg:#e6edf3;--border:#30363d;--muted:#8b949e;--hover:#161b22;' +
+    '--accent:#58a6ff;--chip-bg:#0c2d6b;--chip-bd:#1f6feb;--chip-fg:#9ecbff;--danger:#f85149;--ok:#3fb950;' +
+    '--btn-bg:#21262d;--btn-hover:#30363d;--btn-bd:#30363d;--mask:rgba(0,0,0,.65);' +
+    '--shadow:0 8px 30px rgba(0,0,0,.6);--sbar-shadow:2px 0 12px rgba(0,0,0,.5);--toast-bg:#e6edf3;--toast-fg:#0d1117}}' +
+    '*{box-sizing:border-box}' +
+    '.mask{position:fixed;inset:0;background:var(--mask);display:flex;align-items:center;justify-content:center;pointer-events:auto;padding:16px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}' +
+    '.panel{background:var(--bg);color:var(--fg);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow);max-width:520px;width:100%;max-height:82vh;display:flex;flex-direction:column;overflow:hidden}' +
+    '.hd{padding:12px 16px;border-bottom:1px solid var(--border);font-weight:600;display:flex;justify-content:space-between;align-items:center;gap:8px}' +
+    '.hd small{font-weight:400;color:var(--muted);font-size:12px;word-break:break-all}' +
+    '.bd{padding:12px 16px;overflow:auto;display:flex;flex-direction:column;gap:10px}' +
+    '.ft{padding:10px 16px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:8px}' +
+    'button{cursor:pointer;font-size:13px;border-radius:6px;border:1px solid var(--btn-bd);background:var(--btn-bg);color:var(--fg);padding:5px 12px}' +
+    'button:hover{background:var(--btn-hover)}' +
+    'button.primary{background:#1f883d;border-color:#1a7f37;color:#fff}' +
+    'button.primary:hover{background:#1a7f37}' +
+    'button.danger{color:var(--danger)}' +
+    '.chips{display:flex;flex-wrap:wrap;gap:6px}' +
+    '.chip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--btn-bd);border-radius:999px;padding:2px 10px;font-size:12px;cursor:pointer;user-select:none;background:var(--bg);color:var(--fg)}' +
+    '.chip.on{background:var(--accent);border-color:var(--accent);color:#fff}' +
+    'input[type=text],input[type=password]{padding:5px 8px;border:1px solid var(--btn-bd);border-radius:6px;font-size:13px;flex:1;min-width:0;color:var(--fg);background:var(--bg)}' +
+    '.row{display:flex;gap:6px;align-items:center}' +
+    '.row label{font-size:12px;color:var(--muted);width:70px;flex:none}' +
+    '.list{display:flex;flex-direction:column;gap:2px}' +
+    '.item{display:flex;gap:8px;align-items:center;padding:5px 4px;border-bottom:1px solid var(--border)}' +
+    '.item a{color:var(--accent);text-decoration:none;font-size:13px;flex:1;word-break:break-all}' +
+    '.item .tags{display:flex;gap:4px;flex-wrap:wrap}' +
+    '.item .tg{font-size:11px;background:var(--chip-bg);border:1px solid var(--chip-bd);border-radius:999px;padding:1px 7px;color:var(--chip-fg)}' +
+    '.muted{color:var(--muted);font-size:12px}' +
+    '.ok{color:var(--ok)}' +
+    '.err{color:var(--danger)}' +
+    '.sec-title{font-size:12px;font-weight:600;color:var(--muted);margin-top:4px}' +
+    '.tog{display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer}' +
+    '.trow{display:flex;align-items:center;gap:4px;padding:4px 0;border-bottom:1px solid var(--border)}' +
+    '.trow .tn{flex:1;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
+    '.trow .tc{font-size:11px;color:var(--muted);flex:none;margin-right:4px}' +
+    '.trow button{padding:2px 6px;font-size:12px}' +
+    '.sbar{position:fixed;left:0;top:0;bottom:0;width:248px;max-width:78vw;background:var(--bg);color:var(--fg);border-right:1px solid var(--border);box-shadow:var(--sbar-shadow);display:flex;flex-direction:column;pointer-events:auto;transform:translateX(-102%);transition:transform .18s ease;z-index:2147483001;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}' +
+    '.sbar.open{transform:none}' +
+    '.sbar-hd{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid var(--border);font-size:13px;font-weight:600;gap:8px}' +
+    '.sbar-hd button{padding:2px 8px;font-size:12px}' +
+    '.sbar-bd{flex:1;overflow:auto;padding:8px;-webkit-overflow-scrolling:touch}' +
+    '.sbar-ft{display:flex;gap:8px;padding:8px;border-top:1px solid var(--border)}' +
+    '.sbar-ft button{flex:1}' +
+    '.sbar .tg-row{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:6px;cursor:pointer;font-size:13px;user-select:none}' +
+    '.sbar .tg-row:hover{background:var(--hover)}' +
+    '.sbar .tg-row .cnt{margin-left:auto;color:var(--muted);font-size:11px}' +
+    '.sbar .tg-row .arw{width:12px;text-align:center;color:var(--muted);font-size:10px;transition:transform .15s}' +
+    '.sbar .tg-row.opened .arw{transform:rotate(90deg)}' +
+    '.sbar .kids{display:none;margin-left:14px;border-left:1px solid var(--border);padding-left:6px}' +
+    '.sbar .kids.open{display:block}' +
+    '.sbar .repo{display:block;padding:4px 8px;border-radius:6px;font-size:12px;color:var(--accent);text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '.sbar .repo:hover{background:var(--hover)}' +
+    '.sbar .empty{font-size:12px;color:var(--muted);padding:6px 8px}' +
+    '.sbar-mask{position:fixed;inset:0;background:var(--mask);pointer-events:auto;z-index:2147483000;display:none}' +
+    '.sbar-mask.open{display:block}' +
+    '.sbar-btn{position:fixed;left:0;top:42%;z-index:2147483002;pointer-events:auto;border-radius:0 999px 999px 0;padding:10px 8px 10px 6px;font-size:13px;border:1px solid var(--border);border-left:0;background:var(--bg);color:var(--fg);box-shadow:0 2px 8px rgba(0,0,0,.15);cursor:pointer}' +
+    '.fab{position:fixed;right:14px;bottom:14px;z-index:2147483002;pointer-events:auto;font-size:12px;padding:8px 14px;border-radius:999px;border:1px solid #1f2328;background:#1f2328;color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.35);cursor:pointer}' +
+    '@media (prefers-color-scheme: dark){.fab{background:#e6edf3;color:#0d1117;border-color:#e6edf3}}' +
+    '.repo-tagbtn{position:fixed;right:14px;bottom:56px;z-index:2147483002;pointer-events:auto;font-size:12px;padding:8px 12px;border-radius:999px;border:1px solid var(--btn-bd);background:var(--btn-bg);color:var(--fg);box-shadow:0 2px 8px rgba(0,0,0,.2);cursor:pointer;max-width:46vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
+    '.repo-tagbtn.has{background:var(--chip-bg);border-color:var(--chip-bd);color:var(--chip-fg)}' +
+    '.toasts{position:fixed;left:50%;bottom:80px;transform:translateX(-50%);z-index:2147483647;pointer-events:none;display:flex;flex-direction:column;gap:6px;align-items:center}' +
+    '.toast{background:var(--toast-bg);color:var(--toast-fg);padding:8px 14px;border-radius:8px;font-size:13px;box-shadow:0 4px 16px rgba(0,0,0,.35);max-width:80vw}';
+
   function getShadow() {
     if (shadow) return shadow;
     host = document.createElement('div');
     host.id = 'ghst-host';
     host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483000;';
     shadow = host.attachShadow({ mode: 'open' });
-    shadow.innerHTML = '<style>' +
-      '.mask{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;pointer-events:auto;padding:16px;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}' +
-      '.panel{background:#fff;color:#1f2328;border:1px solid #d0d7de;border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.3);max-width:520px;width:100%;max-height:82vh;display:flex;flex-direction:column;overflow:hidden}' +
-      '.hd{padding:12px 16px;border-bottom:1px solid #d0d7de;font-weight:600;display:flex;justify-content:space-between;align-items:center;gap:8px}' +
-      '.hd small{font-weight:400;color:#656d76;font-size:12px;word-break:break-all}' +
-      '.bd{padding:12px 16px;overflow:auto;display:flex;flex-direction:column;gap:10px}' +
-      '.ft{padding:10px 16px;border-top:1px solid #d0d7de;display:flex;justify-content:flex-end;gap:8px}' +
-      'button{cursor:pointer;font-size:13px;border-radius:6px;border:1px solid #d0d7de;background:#f6f8fa;color:#1f2328;padding:5px 12px}' +
-      'button:hover{background:#eaeef2}' +
-      'button.primary{background:#1f883d;border-color:#1a7f37;color:#fff}' +
-      'button.primary:hover{background:#1a7f37}' +
-      '.chips{display:flex;flex-wrap:wrap;gap:6px}' +
-      '.chip{display:inline-flex;align-items:center;gap:4px;border:1px solid #d0d7de;border-radius:999px;padding:2px 10px;font-size:12px;cursor:pointer;user-select:none;background:#fff}' +
-      '.chip.on{background:#0969da;border-color:#0969da;color:#fff}' +
-      'input[type=text],input[type=password]{padding:5px 8px;border:1px solid #d0d7de;border-radius:6px;font-size:13px;flex:1;min-width:0;color:#1f2328;background:#fff}' +
-      '.row{display:flex;gap:6px;align-items:center}' +
-      '.row label{font-size:12px;color:#656d76;width:70px;flex:none}' +
-      '.list{display:flex;flex-direction:column;gap:2px}' +
-      '.item{display:flex;gap:8px;align-items:center;padding:5px 4px;border-bottom:1px solid #eaeef2}' +
-      '.item a{color:#0969da;text-decoration:none;font-size:13px;flex:1;word-break:break-all}' +
-      '.item .tags{display:flex;gap:4px;flex-wrap:wrap}' +
-      '.item .tg{font-size:11px;background:#ddf4ff;border:1px solid #b6e3ff;border-radius:999px;padding:1px 7px;color:#0550ae}' +
-      '.muted{color:#656d76;font-size:12px}' +
-      '.ok{color:#1a7f37}' +
-      '.err{color:#cf222e}' +
-      '.sbar{position:fixed;left:0;top:0;bottom:0;width:248px;max-width:78vw;background:#fff;color:#1f2328;border-right:1px solid #d0d7de;box-shadow:2px 0 12px rgba(0,0,0,.12);display:flex;flex-direction:column;pointer-events:auto;transform:translateX(-102%);transition:transform .18s ease;z-index:2147483001;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}' +
-      '.sbar.open{transform:none}' +
-      '.sbar-hd{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid #d0d7de;font-size:13px;font-weight:600;gap:8px}' +
-      '.sbar-hd button{padding:2px 8px;font-size:12px}' +
-      '.sbar-bd{flex:1;overflow:auto;padding:8px;-webkit-overflow-scrolling:touch}' +
-      '.sbar .tg-row{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:6px;cursor:pointer;font-size:13px;user-select:none}' +
-      '.sbar .tg-row:hover{background:#f3f4f6}' +
-      '.sbar .tg-row .cnt{margin-left:auto;color:#656d76;font-size:11px}' +
-      '.sbar .tg-row .arw{width:12px;text-align:center;color:#656d76;font-size:10px;transition:transform .15s}' +
-      '.sbar .tg-row.opened .arw{transform:rotate(90deg)}' +
-      '.sbar .kids{display:none;margin-left:14px;border-left:1px solid #eaeef2;padding-left:6px}' +
-      '.sbar .kids.open{display:block}' +
-      '.sbar .repo{display:block;padding:4px 8px;border-radius:6px;font-size:12px;color:#0969da;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
-      '.sbar .repo:hover{background:#eef2ff}' +
-      '.sbar .empty{font-size:12px;color:#656d76;padding:6px 8px}' +
-      '.sbar-mask{position:fixed;inset:0;background:rgba(0,0,0,.35);pointer-events:auto;z-index:2147483000;display:none}' +
-      '.sbar-mask.open{display:block}' +
-      '.sbar-btn{position:fixed;left:0;top:42%;z-index:2147483002;pointer-events:auto;border-radius:0 999px 999px 0;padding:10px 8px 10px 6px;font-size:13px;border:1px solid #d0d7de;border-left:0;background:#fff;color:#1f2328;box-shadow:0 2px 8px rgba(0,0,0,.15);cursor:pointer}' +
-      '</style>' +
-      '<div class="sbar" id="sbar"><div class="sbar-hd"><span>🏷 星标分类</span><button id="sbar-close">收起</button></div><div class="sbar-bd" id="sbar-tree"></div></div>' +
+    shadow.innerHTML = '<style>' + CSS + '</style>' +
+      '<div class="sbar" id="sbar">' +
+        '<div class="sbar-hd"><span>🏷 星标分类</span><button id="sbar-close">收起</button></div>' +
+        '<div class="sbar-bd" id="sbar-tree"></div>' +
+        '<div class="sbar-ft"><button id="sbar-manage">🏷 管理</button><button id="sbar-settings">⚙ 设置</button></div>' +
+      '</div>' +
       '<div class="sbar-mask" id="sbar-mask"></div>' +
       '<button class="sbar-btn" id="sbar-btn">🏷</button>' +
-      '<div class="mask" style="display:none"><div class="panel"></div></div>';
+      '<button class="fab" id="ghst-fab">🏷 星标分类</button>' +
+      '<button class="repo-tagbtn" id="ghst-tagbtn" style="display:none"></button>' +
+      '<div class="mask" id="modal-mask" style="display:none"><div class="panel"></div></div>' +
+      '<div class="toasts" id="toasts"></div>';
     document.documentElement.appendChild(host);
-    var mask = shadow.querySelector('.mask');
+
+    var mask = shadow.querySelector('#modal-mask');
     mask.addEventListener('click', function (e) { if (e.target === mask) closeModal(); });
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') { closeModal(); closeSidebar(); }
@@ -306,11 +344,24 @@
     var sbar = shadow.querySelector('#sbar');
     var sbarMask = shadow.querySelector('#sbar-mask');
     var sbarTree = shadow.querySelector('#sbar-tree');
+
     shadow.querySelector('#sbar-btn').addEventListener('click', function () {
       if (sbar.classList.contains('open')) closeSidebar(); else openSidebar();
     });
     shadow.querySelector('#sbar-close').addEventListener('click', closeSidebar);
     sbarMask.addEventListener('click', closeSidebar);
+    shadow.querySelector('#sbar-manage').addEventListener('click', function () {
+      closeSidebar();
+      openManager();
+    });
+    shadow.querySelector('#sbar-settings').addEventListener('click', function () {
+      openSettings();
+    });
+    shadow.querySelector('#ghst-fab').addEventListener('click', openManager);
+    shadow.querySelector('#ghst-tagbtn').addEventListener('click', function () {
+      var r = this.getAttribute('data-repo');
+      if (r) openEditor(r);
+    });
 
     sbarTree.addEventListener('click', function (e) {
       var row = e.target.closest('.tg-row');
@@ -363,7 +414,7 @@
     var tree = shadow.querySelector('#sbar-tree');
     if (!tree) return;
     if (!state.tags.length) {
-      tree.innerHTML = '<div class="empty">还没有标签，点右下「🏷 星标分类」创建</div>';
+      tree.innerHTML = '<div class="empty">还没有标签，打开「⚙ 设置」新建</div>';
       return;
     }
     var g = groupsMap();
@@ -377,7 +428,7 @@
 
   function closeModal() {
     if (!shadow) return;
-    shadow.querySelector('.mask').style.display = 'none';
+    shadow.querySelector('#modal-mask').style.display = 'none';
     shadow.querySelector('.panel').innerHTML = '';
   }
 
@@ -393,7 +444,7 @@
         '<div class="muted">点标签切换选中状态，保存后生效</div>' +
       '</div>' +
       '<div class="ft"><button id="cancel">取消</button><button class="primary" id="save">保存</button></div>';
-    s.querySelector('.mask').style.display = 'flex';
+    s.querySelector('#modal-mask').style.display = 'flex';
 
     var chipsBox = panel.querySelector('#tagchips');
     var selected = (state.map[repo] || []).slice();
@@ -446,71 +497,189 @@
     });
   }
 
-  // ---------- 同步设置弹窗 ----------
-  function openSyncSettings(after) {
+  // ---------- 标签管理列表（设置里的那块） ----------
+  function tagMgrHtml() {
+    if (!state.tags.length) return '<div class="muted">还没有标签</div>';
+    var cnt = countsMap();
+    return state.tags.map(function (t, i) {
+      return '<div class="trow" data-tag="' + esc(t) + '">' +
+        '<span class="tn">' + esc(t) + '</span>' +
+        '<span class="tc">' + (cnt[t] || 0) + '</span>' +
+        '<button data-up title="上移"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
+        '<button data-down title="下移"' + (i === state.tags.length - 1 ? ' disabled' : '') + '>↓</button>' +
+        '<button data-ren>改名</button>' +
+        '<button data-tdel class="danger">删除</button>' +
+        '</div>';
+    }).join('');
+  }
+
+  function moveTag(i, dir) {
+    var j = i + dir;
+    if (j < 0 || j >= state.tags.length) return;
+    var tmp = state.tags[i];
+    state.tags[i] = state.tags[j];
+    state.tags[j] = tmp;
+    save();
+  }
+
+  function renameTag(oldTag) {
+    var v = prompt('标签改名（留空取消）', oldTag);
+    if (v === null) return;
+    v = v.trim();
+    if (!v || v === oldTag) return;
+    if (state.tags.indexOf(v) !== -1) { alert('已存在同名标签'); return; }
+    var i = state.tags.indexOf(oldTag);
+    if (i !== -1) state.tags[i] = v;
+    Object.keys(state.map).forEach(function (r) {
+      var arr = state.map[r];
+      if (!arr) return;
+      var k = arr.indexOf(oldTag);
+      if (k !== -1) arr[k] = v;
+    });
+    save();
+  }
+
+  function deleteTag(t) {
+    if (!confirm('删除标签「' + t + '」？\n（不会删除仓库，只移除这个标签）')) return;
+    var i = state.tags.indexOf(t);
+    if (i !== -1) state.tags.splice(i, 1);
+    Object.keys(state.map).forEach(function (r) {
+      var arr = state.map[r];
+      if (!arr) return;
+      var k = arr.indexOf(t);
+      if (k !== -1) arr.splice(k, 1);
+      if (!arr.length) delete state.map[r];
+    });
+    save();
+  }
+
+  // ---------- 设置面板 ----------
+  function openSettings() {
     var s = getShadow();
     var panel = s.querySelector('.panel');
-    panel.innerHTML =
-      '<div class="hd"><span>☁ 坚果云 WebDAV 同步</span></div>' +
-      '<div class="bd">' +
-        '<div class="row"><label>WebDAV 地址</label><input type="text" id="su" value="' + esc(syncCfg.url || '') + '"></div>' +
-        '<div class="row"><label>账号</label><input type="text" id="suser" value="' + esc(syncCfg.user || '') + '" placeholder="坚果云登录邮箱"></div>' +
-        '<div class="row"><label>应用密码</label><input type="password" id="spass" value="' + esc(syncCfg.pass || '') + '" placeholder="在坚果云「安全选项」里生成的密码"></div>' +
-        '<div class="muted">地址示例：https://dav.jianguoyun.com/dav/gh-star-tags.json<br>在坚果云网页版 → 账户信息 → 安全选项 → 应用密码 里新增一个，可随时吊销。</div>' +
-        '<div class="muted" id="sstat"></div>' +
-        '<div class="row" style="flex-wrap:wrap">' +
-          '<button id="ssave">保存设置</button>' +
-          '<button id="sup" class="primary">上传到云端</button>' +
-          '<button id="sdown">从云端下载（覆盖本地）</button>' +
-          '<button id="smerge">合并同步</button>' +
-        '</div>' +
-      '</div>' +
-      '<div class="ft"><button id="sclose">关闭</button></div>';
-    s.querySelector('.mask').style.display = 'flex';
 
-    function stat(msg, cls) {
-      var el = panel.querySelector('#sstat');
-      if (!el) return;
-      el.textContent = msg || '';
-      el.className = 'muted ' + (cls || '');
+    function render() {
+      panel.innerHTML =
+        '<div class="hd"><span>⚙ 设置</span><button id="close">关闭</button></div>' +
+        '<div class="bd">' +
+
+          '<div class="sec-title">显示</div>' +
+          '<label class="tog"><input type="checkbox" id="set-fab"' + (ui.fab ? ' checked' : '') + '><span>显示右下角「🏷 星标分类」悬浮按钮</span></label>' +
+          '<div class="muted">关闭后右下角按钮隐藏；随时点左侧栏的「🏷 管理」也能打开面板。</div>' +
+
+          '<div class="sec-title">备份</div>' +
+          '<div class="row" style="flex-wrap:wrap"><button id="exp">导出 JSON</button><button id="imp">导入 JSON</button></div>' +
+
+          '<div class="sec-title">坚果云 WebDAV 同步</div>' +
+          '<div class="row"><label>WebDAV 地址</label><input type="text" id="su" value="' + esc(syncCfg.url || '') + '"></div>' +
+          '<div class="row"><label>账号</label><input type="text" id="suser" value="' + esc(syncCfg.user || '') + '" placeholder="坚果云登录邮箱"></div>' +
+          '<div class="row"><label>应用密码</label><input type="password" id="spass" value="' + esc(syncCfg.pass || '') + '" placeholder="在坚果云「安全选项」里生成的密码"></div>' +
+          '<div class="muted">地址示例：https://dav.jianguoyun.com/dav/gh-star-tags.json<br>在坚果云网页版 → 账户信息 → 安全选项 → 应用密码 里新增一个，可随时吊销。</div>' +
+          '<div class="muted" id="sstat"></div>' +
+          '<div class="row" style="flex-wrap:wrap">' +
+            '<button id="ssave">保存设置</button>' +
+            '<button id="sup" class="primary">上传到云端</button>' +
+            '<button id="sdown">从云端下载（覆盖本地）</button>' +
+            '<button id="smerge">合并同步</button>' +
+          '</div>' +
+
+          '<div class="sec-title">标签管理（↑↓ 调整顺序，顺序即左侧栏顺序）</div>' +
+          '<div id="tagmgr">' + tagMgrHtml() + '</div>' +
+          '<div class="row"><input type="text" id="newtag" placeholder="新标签名，回车创建"><button id="newtagbtn">新建标签</button></div>' +
+
+        '</div>';
+      s.querySelector('#modal-mask').style.display = 'flex';
+
+      function stat(msg, cls) {
+        var el = panel.querySelector('#sstat');
+        if (!el) return;
+        el.textContent = msg || '';
+        el.className = 'muted ' + (cls || '');
+      }
+      if (syncCfg.lastSync) stat('上次同步：' + new Date(syncCfg.lastSync).toLocaleString(), 'ok');
+
+      function grab() {
+        syncCfg.url = (panel.querySelector('#su').value || '').trim();
+        syncCfg.user = (panel.querySelector('#suser').value || '').trim();
+        syncCfg.pass = (panel.querySelector('#spass').value || '');
+        saveCfg();
+      }
+
+      panel.querySelector('#close').addEventListener('click', closeModal);
+
+      panel.querySelector('#set-fab').addEventListener('change', function (e) {
+        ui.fab = !!e.target.checked;
+        saveUi();
+        applyUi();
+        toast(ui.fab ? '已显示右下角按钮' : '已隐藏右下角按钮');
+      });
+
+      panel.querySelector('#exp').addEventListener('click', function () {
+        var txt = JSON.stringify(state, null, 1);
+        try {
+          navigator.clipboard.writeText(txt).then(function () { toast('已复制到剪贴板'); }, function () { prompt('复制失败，手动复制：', txt); });
+        } catch (e) { prompt('复制失败，手动复制：', txt); }
+      });
+      panel.querySelector('#imp').addEventListener('click', function () {
+        var txt = prompt('粘贴之前导出的 JSON');
+        if (!txt) return;
+        try {
+          var obj = JSON.parse(txt);
+          if (!Array.isArray(obj.tags) || !obj.map) throw new Error('格式不对');
+          state = normalizeState(obj);
+          save();
+          toast('导入成功：' + Object.keys(state.map).length + ' 个仓库');
+          render();
+        } catch (err) { alert('导入失败：' + err.message); }
+      });
+
+      panel.querySelector('#ssave').addEventListener('click', function () { grab(); stat('设置已保存', 'ok'); });
+      panel.querySelector('#sup').addEventListener('click', function () {
+        grab(); stat('上传中…');
+        doUpload(function (err, msg) { if (err) { stat(err, 'err'); return; } stat(msg, 'ok'); });
+      });
+      panel.querySelector('#sdown').addEventListener('click', function () {
+        grab(); stat('下载中…');
+        doDownload(function (err, msg) {
+          if (err) { stat(err, 'err'); return; }
+          stat(msg, 'ok'); refreshRepoButtons(); render();
+        });
+      });
+      panel.querySelector('#smerge').addEventListener('click', function () {
+        grab(); stat('合并中…');
+        doMerge(function (err, msg) {
+          if (err) { stat(err, 'err'); return; }
+          stat(msg, 'ok'); refreshRepoButtons(); render();
+        });
+      });
+
+      panel.querySelector('#tagmgr').addEventListener('click', function (e) {
+        var row = e.target.closest('.trow');
+        if (!row) return;
+        var t = row.getAttribute('data-tag');
+        var i = state.tags.indexOf(t);
+        if (i === -1) return;
+        if (e.target.closest('[data-up]')) { moveTag(i, -1); render(); return; }
+        if (e.target.closest('[data-down]')) { moveTag(i, 1); render(); return; }
+        if (e.target.closest('[data-ren]')) { renameTag(t); render(); return; }
+        if (e.target.closest('[data-tdel]')) { deleteTag(t); render(); return; }
+      });
+
+      function addNewTag() {
+        var inp = panel.querySelector('#newtag');
+        var v = (inp.value || '').trim();
+        if (!v) return;
+        if (state.tags.indexOf(v) === -1) { state.tags.push(v); save(); }
+        inp.value = '';
+        render();
+      }
+      panel.querySelector('#newtagbtn').addEventListener('click', addNewTag);
+      panel.querySelector('#newtag').addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); addNewTag(); }
+      });
     }
-    if (syncCfg.lastSync) stat('上次同步：' + new Date(syncCfg.lastSync).toLocaleString(), 'ok');
 
-    function grab() {
-      syncCfg.url = (panel.querySelector('#su').value || '').trim();
-      syncCfg.user = (panel.querySelector('#suser').value || '').trim();
-      syncCfg.pass = (panel.querySelector('#spass').value || '');
-      saveCfg();
-    }
-
-    panel.querySelector('#ssave').addEventListener('click', function () { grab(); stat('设置已保存', 'ok'); });
-    panel.querySelector('#sclose').addEventListener('click', function () { closeModal(); if (after) after(); });
-    panel.querySelector('#sup').addEventListener('click', function () {
-      grab(); stat('上传中…');
-      doUpload(function (err, msg) {
-        if (err) { stat(err, 'err'); return; }
-        stat(msg, 'ok');
-        if (after) after();
-      });
-    });
-    panel.querySelector('#sdown').addEventListener('click', function () {
-      grab(); stat('下载中…');
-      doDownload(function (err, msg) {
-        if (err) { stat(err, 'err'); return; }
-        stat(msg, 'ok');
-        refreshRepoButtons();
-        if (after) after();
-      });
-    });
-    panel.querySelector('#smerge').addEventListener('click', function () {
-      grab(); stat('合并中…');
-      doMerge(function (err, msg) {
-        if (err) { stat(err, 'err'); return; }
-        stat(msg, 'ok');
-        refreshRepoButtons();
-        if (after) after();
-      });
-    });
+    render();
   }
 
   // ---------- 管理面板 ----------
@@ -519,14 +688,6 @@
     var panel = s.querySelector('.panel');
     var activeTag = '';
     var query = '';
-
-    function counts() {
-      var c = {};
-      Object.keys(state.map).forEach(function (r) {
-        (state.map[r] || []).forEach(function (t) { c[t] = (c[t] || 0) + 1; });
-      });
-      return c;
-    }
 
     function listHtml() {
       var q = query.trim().toLowerCase();
@@ -551,7 +712,7 @@
     }
 
     function render() {
-      var cnt = counts();
+      var cnt = countsMap();
       var tagsHtml = '<span class="chip' + (activeTag === '' ? ' on' : '') + '" data-tag="">全部（' + Object.keys(state.map).length + '）</span>';
       tagsHtml += state.tags.map(function (t) {
         return '<span class="chip' + (activeTag === t ? ' on' : '') + '" data-tag="' + esc(t) + '">' + esc(t) + '（' + (cnt[t] || 0) + '）</span>';
@@ -559,15 +720,14 @@
       if (!state.tags.length) tagsHtml += '<span class="muted">还没有标签</span>';
 
       panel.innerHTML =
-        '<div class="hd"><span>🏷 星标分类</span><button id="close">关闭</button></div>' +
+        '<div class="hd"><span>🏷 星标管理</span><button id="close">关闭</button></div>' +
         '<div class="bd">' +
           '<div class="chips" id="tagbar">' + tagsHtml + '</div>' +
           '<div class="row"><input type="text" id="q" placeholder="搜索仓库 owner/repo" value="' + esc(query) + '"><button id="scan">扫描本页星标</button></div>' +
           '<div class="list" id="list">' + listHtml() + '</div>' +
-          '<div class="row" style="flex-wrap:wrap"><button id="exp">导出 JSON</button><button id="imp">导入 JSON</button><button id="newt">新建标签</button><button id="sync">☁ 同步</button></div>' +
-          '<div class="muted">数据存在本机 GM 存储里，换浏览器请用同步或导出/导入。</div>' +
+          '<div class="muted">备份、同步和标签管理在「⚙ 设置」里。</div>' +
         '</div>';
-      s.querySelector('.mask').style.display = 'flex';
+      s.querySelector('#modal-mask').style.display = 'flex';
 
       panel.querySelector('#close').addEventListener('click', closeModal);
       panel.querySelector('#q').addEventListener('input', function (e) {
@@ -578,13 +738,6 @@
         var c = e.target.closest('.chip');
         if (!c) return;
         activeTag = c.getAttribute('data-tag') || '';
-        render();
-      });
-      panel.querySelector('#newt').addEventListener('click', function () {
-        var v = prompt('新标签名');
-        if (!v) return;
-        v = v.trim();
-        if (v && state.tags.indexOf(v) === -1) { state.tags.push(v); save(); }
         render();
       });
       panel.querySelector('#scan').addEventListener('click', function () {
@@ -609,24 +762,6 @@
           if (confirm('移除 ' + r + ' 的全部标签？')) { delete state.map[r]; save(); render(); }
         }
       });
-      panel.querySelector('#exp').addEventListener('click', function () {
-        var txt = JSON.stringify(state, null, 1);
-        try {
-          navigator.clipboard.writeText(txt).then(function () { toast('已复制到剪贴板'); }, function () { prompt('复制失败，手动复制：', txt); });
-        } catch (e) { prompt('复制失败，手动复制：', txt); }
-      });
-      panel.querySelector('#imp').addEventListener('click', function () {
-        var txt = prompt('粘贴之前导出的 JSON');
-        if (!txt) return;
-        try {
-          var obj = JSON.parse(txt);
-          if (!Array.isArray(obj.tags) || !obj.map) throw new Error('格式不对');
-          state = normalizeState(obj); save(); render(); toast('导入成功：' + Object.keys(state.map).length + ' 个仓库');
-        } catch (err) { alert('导入失败：' + err.message); }
-      });
-      panel.querySelector('#sync').addEventListener('click', function () {
-        openSyncSettings(openManager);
-      });
     }
 
     render();
@@ -634,50 +769,42 @@
 
   // ---------- 仓库页打标签按钮 ----------
   function refreshRepoButtons() {
-    var repo = currentRepo();
-    if (!repo) return;
-    var btn = document.getElementById('ghst-tagbtn');
+    if (!shadow) return;
+    var btn = shadow.querySelector('#ghst-tagbtn');
     if (!btn) return;
+    var repo = currentRepo();
+    if (!repo) { btn.style.display = 'none'; return; }
     var tags = state.map[repo] || [];
     btn.textContent = tags.length ? '🏷 ' + tags.join(' / ') : '🏷 打标签';
     btn.title = '给这个仓库加分类标签';
-    btn.style.background = tags.length ? '#ddf4ff' : '#f6f8fa';
-    btn.style.borderColor = tags.length ? '#b6e3ff' : '#d0d7de';
-    btn.style.color = tags.length ? '#0550ae' : '#1f2328';
+    btn.className = 'repo-tagbtn' + (tags.length ? ' has' : '');
   }
 
   function injectRepoButton() {
     var repo = currentRepo();
-    if (!repo) return;
-    if (document.getElementById('ghst-tagbtn')) { refreshRepoButtons(); return; }
-
+    var s = getShadow();
+    var btn = s.querySelector('#ghst-tagbtn');
+    if (!btn) return;
+    if (!repo) { btn.style.display = 'none'; return; }
     var starBtn = document.querySelector('#repo-stars-counter-star') ||
       document.querySelector('button[aria-label*="Star"][id]') ||
       document.querySelector('form[action$="/star"] button');
-    if (!starBtn) return;
-
-    var btn = document.createElement('button');
-    btn.id = 'ghst-tagbtn';
-    btn.style.cssText = 'position:fixed;right:14px;bottom:56px;z-index:2147483000;font-size:12px;padding:8px 12px;border-radius:999px;border:1px solid #d0d7de;background:#f6f8fa;color:#1f2328;box-shadow:0 2px 8px rgba(0,0,0,.2);cursor:pointer;max-width:46vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
-    btn.addEventListener('click', function () { openEditor(repo); });
-    document.documentElement.appendChild(btn);
+    if (!starBtn) { btn.style.display = 'none'; return; }
+    btn.style.display = '';
+    btn.setAttribute('data-repo', repo);
     refreshRepoButtons();
   }
 
   // ---------- 悬浮入口 ----------
-  function ensureFab() {
-    if (document.getElementById('ghst-fab')) return;
-    var b = document.createElement('button');
-    b.id = 'ghst-fab';
-    b.textContent = '🏷 星标分类';
-    b.style.cssText = 'position:fixed;right:14px;bottom:14px;z-index:2147483000;font-size:12px;padding:8px 14px;border-radius:999px;border:1px solid #1f2328;background:#1f2328;color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.35);cursor:pointer;';
-    b.addEventListener('click', openManager);
-    document.documentElement.appendChild(b);
+  function applyUi() {
+    if (!shadow) return;
+    var fab = shadow.querySelector('#ghst-fab');
+    if (fab) fab.style.display = ui.fab ? '' : 'none';
   }
 
   function tick() {
-    getShadow();          // 提前建好影子容器，侧栏才能渲染
-    ensureFab();
+    getShadow();
+    applyUi();
     injectRepoButton();
     renderSidebar();
   }
