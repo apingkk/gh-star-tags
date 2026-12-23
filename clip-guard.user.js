@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         网页剪贴板写入拦截
 // @namespace    eta.clipguard
-// @version      1.1.0
+// @version      1.1.1
 // @description  拦截网页静默向系统剪贴板写入内容（百度/B 站/网盘塞推广口令），内置常见移动站点名单，支持黑/白名单切换与名单文件导入导出｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        *://*/*
@@ -11,6 +11,8 @@
 // @grant        GM_registerMenuCommand
 // @grant        unsafeWindow
 // @license      MIT
+// @homepageURL  https://github.com/Apingkk/gh-star-tags
+// @supportURL   https://github.com/Apingkk/gh-star-tags/issues
 // ==/UserScript==
 
 (function () {
