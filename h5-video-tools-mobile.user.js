@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         H5 视频工具箱（手机版）
 // @namespace    https://eta.local/h5-video-tools-mobile
-// @version      2.5.0
+// @version      2.6.0
 // @description  手机浏览器视频增强：接管站点播放器（MacCMS player_aaaa 直链 + hls.js）换成自带播放界面与选集、播放器手势（双击播放暂停 / 左右滑动调进度 / 上下滑动调亮度与音量 / 长按 2x / 双指缩放）、更多面板（下载 / 复制链接 / 画面比例 / 画中画）、倍速与进度记忆、媒体地址提取与下载；支持 iframe 与 Shadow DOM 里的视频；站点启用/排除可配置｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        *://*/*
@@ -1046,21 +1046,14 @@
     if (!playerEl || !plVideo) return;
     var muted = plVideo.muted || plVideo.volume === 0;
     var vv = muted ? 0 : plVideo.volume;
-    var ico = qs('.h5mt-vol-ico', playerEl);
-    if (ico) ico.innerHTML = muted ? VOL_ICO_OFF : VOL_ICO_ON;
     var ico2 = qs('.h5mt-volh-ico', playerEl);
     if (ico2) ico2.innerHTML = muted ? VOL_ICO_OFF : VOL_ICO_ON;
-    var fill = qs('.h5mt-vol-fill', playerEl);
-    if (fill) fill.style.height = Math.round(vv * 100) + '%';
-    var knob = qs('.h5mt-vol-knob', playerEl);
-    if (knob) knob.style.bottom = Math.round(vv * 134) + 'px';
     var fill2 = qs('.h5mt-volh-fill', playerEl);
     if (fill2) fill2.style.width = Math.round(vv * 100) + '%';
     var knob2 = qs('.h5mt-volh-knob', playerEl);
     if (knob2) knob2.style.left = Math.round(vv * 100) + '%';
   }
   function bindVolSlider() {
-    bindVolTrack(qs('.h5mt-vol-track', playerEl), false);
     bindVolTrack(qs('.h5mt-volh-track', playerEl), true);
   }
   function bindVolTrack(track, horizontal) {
@@ -1096,10 +1089,6 @@
     };
     track.addEventListener('pointerup', end);
     track.addEventListener('pointercancel', end);
-  }
-  function applyVolLayout() {
-    if (!playerEl) return;
-    playerEl.classList.toggle('h5mt-big', playerEl.clientHeight >= 300);
   }
   var plZoom = 1;
   function applyPlZoom() {
@@ -1183,7 +1172,6 @@
     playerEl.style.top = Math.max(0, Math.round(r.top)) + 'px';
     playerEl.style.width = Math.round(r.width) + 'px';
     playerEl.style.height = Math.round(r.height) + 'px';
-    applyVolLayout();
   }
 
   function startTakeover(pa, stage) {
@@ -1257,6 +1245,9 @@
     activeKey = '';
     pl.open = false;
     clearTimeout(uiTimer);
+    try {
+      if (D.fullscreenElement && D.fullscreenElement === playerEl && D.exitFullscreen) D.exitFullscreen();
+    } catch (e) {}
     destroyHls();
     if (plVideo) {
       try { plVideo.pause(); } catch (e) {}
@@ -1266,8 +1257,12 @@
     }
     if (playerEl) {
       playerEl.hidden = true;
-      playerEl.classList.remove('h5mt-anchored', 'h5mt-full');
+      playerEl.classList.remove('h5mt-anchored', 'h5mt-full', 'h5mt-big');
       playerEl.style.left = playerEl.style.top = playerEl.style.width = playerEl.style.height = '';
+      playerEl.style.visibility = '';
+      closeMore();
+      var epsBox = qs('.h5mt-pl-eps', playerEl);
+      if (epsBox) epsBox.hidden = true;
     }
     if (take.active) stopTakeover();
     exitWebFS();
@@ -1400,7 +1395,8 @@
   .h5mt-skin-seek { flex: 1 1 auto !important; min-width: 40px; min-height: 0 !important; height: 22px; padding: 0 !important;
     border: none !important; background: transparent !important; accent-color: #4ea1ff; }
 
-  .h5mt-pill { position: fixed; right: 10px; bottom: 150px; width: 44px; height: 44px; border-radius: 50%;
+  .h5mt-pill { position: fixed; right: 12px; bottom: calc(120px + env(safe-area-inset-bottom, 0px));
+    width: 44px; height: 44px; border-radius: 50%;
     background: rgba(28,28,30,.86); border: 1px solid rgba(255,255,255,.32); color: #fff;
     font: 15px/42px system-ui, sans-serif; text-align: center; z-index: 2147483647; }
   .h5mt-pill[hidden] { display: none; }
@@ -1416,7 +1412,7 @@
   .h5mt-pl.h5mt-uihide .h5mt-pl-ctl,
   .h5mt-pl.h5mt-uihide .h5mt-pl-center { opacity: 0; pointer-events: none; }
   .h5mt-pl-top { z-index: 3; position: absolute; left: 0; right: 0; top: 0; display: flex; gap: 10px; align-items: center;
-    padding: 10px 16px 18px; background: linear-gradient(rgba(0,0,0,.7), rgba(0,0,0,0)); color: #fff;
+    padding: 10px 16px 18px 20px; background: linear-gradient(rgba(0,0,0,.7), rgba(0,0,0,0)); color: #fff;
     font: 14px system-ui, sans-serif; }
   .h5mt-pl-title { flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
   .h5mt-pl-top button { flex: 0 0 auto !important; min-width: 68px; min-height: 46px !important; height: 46px;
@@ -1472,14 +1468,8 @@
     background: #2a2d33 !important; border: 1px solid #3a3d44 !important; border-radius: 8px !important;
     color: #e9e9ea !important; font-size: 13px !important; }
   .h5mt-pl-more button.on { background: #2b5c9a !important; border-color: #4ea1ff !important; }
-  /* 音量滑块：大窗（全屏）时右侧竖条，小窗时底栏横条 */
-  .h5mt-vol { position: absolute; z-index: 3; right: 14px; top: 50%; transform: translateY(-46%);
-    width: 46px; display: none; flex-direction: column; align-items: center; gap: 8px;
-    touch-action: none; transition: opacity .18s; }
-  .h5mt-pl.h5mt-big .h5mt-vol { display: flex; }
-  .h5mt-pl.h5mt-big .h5mt-volh { display: none; }
-  .h5mt-pl.h5mt-uihide .h5mt-vol { opacity: 0; pointer-events: none; }
-  .h5mt-volh { display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; }
+  /* 音量条：底栏左侧横条（窗口 / 全屏都用同一套） */
+  .h5mt-volh { display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; max-width: 150px; }
   .h5mt-volh-ico { flex: 0 0 auto; width: 38px; height: 38px; border-radius: 50%;
     background: rgba(255,255,255,.14); color: #fff; display: flex; align-items: center; justify-content: center; }
   .h5mt-volh-track { position: relative; flex: 1 1 auto; min-width: 40px; height: 30px;
@@ -1490,16 +1480,6 @@
     width: 100%; border-radius: 2px; background: #fff; }
   .h5mt-volh-knob { position: absolute; top: 50%; width: 16px; height: 16px; margin-top: -8px;
     margin-left: -8px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.6); }
-  .h5mt-vol-ico { width: 44px; height: 44px; border-radius: 50%; background: rgba(36,36,40,.78);
-    border: 1px solid rgba(255,255,255,.24); color: #fff; display: flex; align-items: center;
-    justify-content: center; }
-  .h5mt-vol-track { position: relative; width: 36px; height: 150px; border-radius: 18px;
-    background: rgba(36,36,40,.78); border: 1px solid rgba(255,255,255,.24); overflow: hidden; }
-  .h5mt-vol-fill { position: absolute; left: 0; right: 0; bottom: 0; height: 100%;
-    background: rgba(255,255,255,.55); }
-  .h5mt-vol-knob { position: absolute; left: 50%; width: 16px; height: 16px; margin-left: -8px;
-    border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.6); }
-
   /* 画面比例 */
   .h5mt-pl.h5mt-ar169 .h5mt-pl-video,
   .h5mt-pl.h5mt-ar43 .h5mt-pl-video { inset: auto; left: 0; right: 0; top: 50%; transform: translateY(-50%);
@@ -1581,7 +1561,6 @@
     playerEl.innerHTML =
       '<video class="h5mt-pl-video" playsinline webkit-playsinline preload="metadata"></video>' +
       '<div class="h5mt-pl-top">' +
-        '<button data-act="pl-close" aria-label="关闭">‹</button>' +
         '<span class="h5mt-pl-title"></span>' +
         '<button data-act="pl-eps">选集</button>' +
         '<button data-act="pl-more">⋮</button>' +
@@ -1603,14 +1582,11 @@
             '<div class="h5mt-volh-track"><div class="h5mt-volh-rail"></div>' +
               '<div class="h5mt-volh-fill"></div><div class="h5mt-volh-knob"></div></div>' +
           '</div>' +
+          '<span class="h5mt-pl-spacer"></span>' +
           '<button data-act="pl-rate">1x</button>' +
           '<button data-act="pl-pip">画中画</button>' +
           '<button data-act="pl-full" aria-label="全屏">⛶</button>' +
         '</div>' +
-      '</div>' +
-      '<div class="h5mt-vol">' +
-        '<div class="h5mt-vol-ico" data-act="pl-mute" aria-label="静音"></div>' +
-        '<div class="h5mt-vol-track"><div class="h5mt-vol-fill"></div><div class="h5mt-vol-knob"></div></div>' +
       '</div>' +
       '<div class="h5mt-pl-eps" hidden>' +
         '<div class="h5mt-pl-eps-hd"><span>选集</span><button data-act="pl-eps-close">✕</button></div>' +
@@ -1633,6 +1609,9 @@
           '</div>' +
           '<div class="h5mt-mrow">' +
             '<button data-act="pl-pip">后台播放（画中画）</button>' +
+          '</div>' +
+          '<div class="h5mt-mrow">' +
+            '<button data-act="pl-exit">退出接管（恢复站点播放器）</button>' +
           '</div>' +
         '</div>' +
       '</div>';
@@ -1731,7 +1710,7 @@
     var el = playerEl;
     if (!el) return;
     var isCtl = function (t) {
-      return !!(t && t.closest && t.closest('button, input, .h5mt-vol, .h5mt-more-wrap, .h5mt-pl-eps, .h5mt-pl-top, .h5mt-pl-ctl'));
+      return !!(t && t.closest && t.closest('button, input, .h5mt-volh, .h5mt-more-wrap, .h5mt-pl-eps, .h5mt-pl-top, .h5mt-pl-ctl'));
     };
     el.addEventListener('touchstart', function (e) {
       if (!cfg.gesture || !pl.open || !plVideo) return;
@@ -2080,7 +2059,8 @@
       case 'pl-fwd': seekBy(10, plVideo); break;
       case 'pl-rate': cycleRate(); break;
       case 'pl-full': togglePlayerFullscreen(); break;
-      case 'pl-close': closePlayer(); break;
+      case 'pl-close':
+      case 'pl-exit': closePlayer(); break;
       case 'pl-more': if (moreOpen()) closeMore(); else openMore(); break;
       case 'pl-more-close': closeMore(); break;
       case 'pl-ar': setAspect(el.getAttribute('data-ar')); break;
@@ -2166,7 +2146,7 @@
 
   function tickFast() {
     try {
-      if (pl.open) { updatePlayerUi(); anchorPlayer(); applyVolLayout(); return; }
+      if (pl.open) { updatePlayerUi(); anchorPlayer(); return; }
       if (!video || !cfg.skin || !skinEl || !host) { hideSkin(); return; }
       var r = topRect(video);
       if (!r || r.width < 160 || r.height < 90 || r.bottom < 24 || r.top > innerHeight - 24) {
