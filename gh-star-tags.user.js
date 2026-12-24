@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GitHub 星标分类（标签管理）
 // @namespace    https://eta.local/gh-star-tags
-// @version      2.7.7
+// @version      2.8.0
 // @description  给 GitHub 星标仓库打标签分类；左侧垂直标签树（内联排序/反转、展开记忆）、常用入口（星标/复刻/我的仓库/开发者设置）、仓库页星标旁「▾ 加入列表」恢复 GitHub 移动端被移除的 Star Lists 入口、深浅色自适应、坚果云 WebDAV 同步｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        https://github.com/*
@@ -1002,14 +1002,14 @@
     refreshRepoButtons();
   }
 
-  // ---------- 星标旁「加入列表」▾ 按钮（恢复 GitHub 移动端被移除的 Star Lists 入口） ----------
-  // 思路参考 otnc/restore-github-starlist (MIT)：读 GitHub 自己的 /{owner}/{repo}/lists 片段，
-  // 用同一套表单 POST 保存，全程同源请求，不需要 token。
-  var AL_BTN = 'ghst-addlist-btn';
-  var AL_PANEL = 'ghst-addlist-panel';
-  var AL_CARET = '<svg aria-hidden="true" height="16" viewBox="0 0 16 16" width="16" fill="currentColor" style="display:block"><path d="m4.427 7.427 3.396 3.396a.25.25 0 0 0 .354 0l3.396-3.396A.25.25 0 0 0 11.396 7H4.604a.25.25 0 0 0-.177.427Z"></path></svg>';
-  var AL_STAR_FILL = 'M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.751.751 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Z';
-  var AL_STAR_GOLD = '#e3b341';
+  // ---------- 星标旁「加入列表」(恢复 GitHub 移动端被移除的 Star Lists 入口) ----------
+  // 方案：完全不动 GitHub 自己的按钮和布局，只额外挂一个 position:fixed 的小胶囊
+  // （「星标 89.0k」+ ▾），贴在 Star 按钮下方。这样 React 重渲染、GitHub 的 CSS
+  // 都影响不到它。列表数据取自 GitHub 自己的 /{owner}/{repo}/lists 片段，
+  // 保存沿用同一套表单 POST，同源请求，不需要 token。
+  var AL_WRAP = 'ghst-al-wrap';
+  var AL_PANEL = 'ghst-al-panel';
+  var AL_CARET = '<svg aria-hidden="true" width="12" height="12" viewBox="0 0 16 16" fill="currentColor" style="display:block"><path d="m4.427 7.427 3.396 3.396a.25.25 0 0 0 .354 0l3.396-3.396A.25.25 0 0 0 11.396 7H4.604a.25.25 0 0 0-.177.427Z"></path></svg>';
 
   function alDark() {
     var attr = document.documentElement.getAttribute('data-color-mode');
@@ -1031,6 +1031,44 @@
     return null;
   }
 
+  // 原生是否已经把星标数量显示在按钮里（宽屏有「Star 13.9k」，竖屏只有图标）
+  function alHasNativeCaret(starBtn) {
+    var txt = (starBtn.innerText || '').replace(/\s+/g, '');
+    return /\d/.test(txt);
+  }
+
+  function alStarCount() {
+    var links = document.querySelectorAll('a[href$="/stargazers"]');
+    for (var i = 0; i < links.length; i++) {
+      var m = (links[i].textContent || '').match(/\d[\d.,]*\s*[kKmM]?/);
+      if (m) return m[0].replace(/\s+/g, '');
+    }
+    return '';
+  }
+
+  function alEnsureStyle() {
+    if (document.getElementById('ghst-al-style')) return;
+    var st = document.createElement('style');
+    st.id = 'ghst-al-style';
+    st.textContent = [
+      '#ghst-al-wrap{position:fixed;z-index:2147483002;display:flex;align-items:stretch;pointer-events:auto;',
+      'font:600 12px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;box-shadow:0 1px 3px rgba(0,0,0,.12)}',
+      '#ghst-al-wrap .ghst-al-cnt{display:flex;align-items:center;padding:0 9px;height:30px;',
+      'border:1px solid #d0d7de;border-right:0;border-radius:6px 0 0 6px;background:#f6f8fa;color:#1f2328;',
+      'white-space:nowrap;cursor:pointer;user-select:none}',
+      '#ghst-al-wrap .ghst-al-cnt.on{color:#9a6700}',
+      '#ghst-al-wrap #ghst-addlist-btn{display:flex;align-items:center;justify-content:center;width:26px;height:30px;',
+      'margin:0;padding:0;min-width:0;box-sizing:border-box;border:1px solid #d0d7de;border-radius:0 6px 6px 0;',
+      'background:#f6f8fa;color:#1f2328;cursor:pointer;line-height:1}',
+      '#ghst-al-wrap .ghst-al-cnt:hover,#ghst-al-wrap #ghst-addlist-btn:hover{background:#eaeef2}',
+      '@media (prefers-color-scheme: dark){',
+      '#ghst-al-wrap .ghst-al-cnt,#ghst-al-wrap #ghst-addlist-btn{background:#21262d;border-color:#30363d;color:#e6edf3}',
+      '#ghst-al-wrap .ghst-al-cnt.on{color:#e3b341}',
+      '#ghst-al-wrap .ghst-al-cnt:hover,#ghst-al-wrap #ghst-addlist-btn:hover{background:#30363d}}'
+    ].join('');
+    (document.head || document.documentElement).appendChild(st);
+  }
+
   function alClose() {
     var p = document.getElementById(AL_PANEL);
     if (p) p.remove();
@@ -1039,8 +1077,8 @@
 
   function alOutside(e) {
     var p = document.getElementById(AL_PANEL);
-    var b = document.getElementById(AL_BTN);
-    if (p && !p.contains(e.target) && b && !b.contains(e.target)) alClose();
+    var w = document.getElementById(AL_WRAP);
+    if (p && !p.contains(e.target) && w && !w.contains(e.target)) alClose();
   }
 
   function alEl(tag, text) {
@@ -1191,29 +1229,6 @@
     return data;
   }
 
-  // 加入任何列表时 GitHub 会顺带 star；同步顶部 Star 按钮状态（只置为已星标，不反向取消）
-  function alSyncStar(parsed, starCount) {
-    if (!parsed.items.some(function (i) { return i.checked; })) return;
-    var sb = alFindStar();
-    if (!sb) return;
-    var label = sb.getAttribute('aria-label') || '';
-    if (/^Star /.test(label)) sb.setAttribute('aria-label', label.replace(/^Star /, 'Unstar '));
-    var svg = sb.querySelector('svg');
-    if (svg) {
-      var path = svg.querySelector('path');
-      if (path) path.setAttribute('d', AL_STAR_FILL);
-      svg.style.color = AL_STAR_GOLD;
-    }
-    sb.querySelectorAll('*').forEach(function (n) {
-      if (n.children.length === 0 && n.textContent.trim() === 'Star') n.textContent = 'Starred';
-    });
-    if (starCount) {
-      var scope = sb.closest('div') || document;
-      var link = scope.querySelector('a[href$="/stargazers"]');
-      if (link && /^[\d,.kKmM]+$/.test(link.textContent.trim())) link.textContent = starCount;
-    }
-  }
-
   function alRefreshTokens(parsed, repo) {
     fetch('/' + repo + '/lists', {
       credentials: 'same-origin',
@@ -1236,7 +1251,6 @@
       attempts.push({ url: parsed.batchUrl, mode: 'csrf-header' });
     }
     status.textContent = '保存中…';
-    var okBody = '';
 
     function run(i) {
       if (i >= attempts.length) return Promise.resolve(false);
@@ -1247,10 +1261,7 @@
         method: 'POST', credentials: 'same-origin', headers: headers,
         body: alBuildData(parsed, a.mode)
       }).then(function (res) {
-        return res.text().then(function (body) {
-          if (res.ok) { okBody = body; return true; }
-          return run(i + 1);
-        });
+        return res.text().then(function () { return res.ok ? true : run(i + 1); });
       }).catch(function () { return run(i + 1); });
     }
 
@@ -1258,160 +1269,82 @@
       if (!saved) { status.textContent = '保存失败，再点一次列表重试。'; return; }
       status.textContent = '已保存 ✓';
       toast('星标列表已更新 ✓');
-      var count = null;
-      try { var j = JSON.parse(okBody); if (j && j.starCount) count = j.starCount; } catch (e) {}
-      alSyncStar(parsed, count);
+      var w = document.getElementById(AL_WRAP);
+      var cnt = w && w.querySelector('.ghst-al-cnt');
+      var anyOn = parsed.items.some(function (i) { return i.checked; });
+      if (cnt) cnt.setAttribute('data-on', anyOn ? '1' : '0');
+      alRefreshLabel();
       alRefreshTokens(parsed, repo);
     });
   }
 
-  function alJoin(starBtn, btn) {
-    // 只对「仅包含 Star 按钮 + 本 ▾」的小容器设单行布局；
-    // 容器里还有 关注 / 复刻 等兄弟按钮时不动布局，避免窄屏被挤出
-    var parent = starBtn.parentNode;
-    if (parent && parent.nodeType === 1) {
-      // 允许换行：窄屏三颗按钮（关注 / 复刻 / 星标）挤一行时，星标整块掉到第二行，
-      // 不再被 flex 压扁成只有一个「星」字
-      parent.style.display = 'flex';
-      parent.style.flexDirection = 'row';
-      parent.style.flexWrap = 'wrap';
-      parent.style.alignItems = 'center';
-    }
-    starBtn.style.flex = '0 0 auto';
-    btn.style.flex = '0 0 auto';
-    starBtn.style.maxWidth = 'none';
-    starBtn.style.overflow = 'visible';
-    starBtn.style.borderTopRightRadius = '0';
-    starBtn.style.borderBottomRightRadius = '0';
-    starBtn.style.marginRight = '0';
-    btn.style.borderTopLeftRadius = '0';
-    btn.style.borderBottomLeftRadius = '0';
-    btn.style.marginLeft = '0';
-    btn.style.borderLeft = 'none';
-  }
-
-  // 宽屏下 GitHub 自己会渲染 Star Lists 的 ▾（<details>/<summary>），此时不能再插一个
-  // 只认「Star 自己的」原生列表下拉：关注 / 复刻 的 dropdown 也是 details/summary，
-  // 不能看到同类元素就当原生已提供。
-  function alIsListMenuEl(el) {
-    if (!el || el.nodeType !== 1) return false;
-    if (el.classList && el.classList.contains('js-user-list-menu-content-root')) return true;
-    var lab = ((el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || '') + ' ' + (el.textContent || '')).toLowerCase();
-    return /list|列表/.test(lab);
-  }
-
-  // 判断 GitHub 自己是否已经把「星标 + 数量 / 下拉」显示出来了。
-  // 不用 DOM 结构猜（关注 / 复刻 也是 details/summary，容易误判），
-  // 直接看按钮的可见文字 innerText：宽屏会显示数字或 Star 字样，竖屏图标按钮是空串。
-  function alHasNativeCaret(starBtn) {
-    var lbl = starBtn.querySelector('.ghst-al-label');
-    var txt = (starBtn.innerText || '').replace(/\s+/g, '');
-    if (lbl) txt = txt.replace((lbl.innerText || '').replace(/\s+/g, ''), '');  // 扣除自己补的文字
-    // 只有「带有数字」才算原生已把数量显示出来；竖屏图标按钮即使带隐藏 Star 文本也没有数字
-    return /\d/.test(txt);
-  }
-
-  // 竖屏下 GitHub 把 Star 按钮收成纯图标、星标数藏进「关于」区；把「星标 13.9k」补回按钮里
-  function alStarCount() {
-    var links = document.querySelectorAll('a[href$="/stargazers"]');
-    for (var i = 0; i < links.length; i++) {
-      var m = (links[i].textContent || '').match(/\d[\d.,]*\s*[kKmM]?/);
-      if (m) return m[0].replace(/\s+/g, '');
-    }
-    return '';
-  }
-
-  function alEnsureStyle() {
-    if (document.getElementById('ghst-al-style')) return;
-    var st = document.createElement('style');
-    st.id = 'ghst-al-style';
-    st.textContent = [
-      'button[data-ghst-al="1"]{width:auto!important;max-width:none!important;min-width:0!important;',
-      'display:inline-flex!important;align-items:center!important;overflow:visible!important;',
-      'text-overflow:clip!important;white-space:nowrap!important;padding-left:10px!important;padding-right:10px!important;flex:0 0 auto!important}',
-      'button[data-ghst-al="1"] .ghst-al-label{margin-left:6px;font-size:12px;line-height:1;',
-      'white-space:nowrap;font-weight:600;overflow:visible!important}',
-      '#ghst-addlist-btn{width:auto!important;flex:0 0 auto!important;padding-left:6px!important;padding-right:6px!important}'
-    ].join('');
-    (document.head || document.documentElement).appendChild(st);
-  }
-
-  function alDecorateStar(starBtn) {
-    alEnsureStyle();
-    if (starBtn.getAttribute('data-ghst-al') !== '1') starBtn.setAttribute('data-ghst-al', '1');
-    var label = starBtn.querySelector('.ghst-al-label');
-    if (!label) {
-      // 移动端按钮里带隐藏的 "Star" 文本，不能靠 textContent 判断是否已有文字；
-      // 宽屏原生下拉存在时 alTryInit 已经 cleanup 不会再走到这里
-      label = document.createElement('span');
-      label.className = 'ghst-al-label';
-      label.style.cssText = 'margin-left:6px;font-size:12px;line-height:1;white-space:nowrap;font-weight:600';
-      starBtn.appendChild(label);
-    }
+  function alRefreshLabel() {
+    var wrap = document.getElementById(AL_WRAP);
+    var cnt = wrap && wrap.querySelector('.ghst-al-cnt');
+    if (!cnt) return;
     var count = alStarCount();
-    var text = count ? ('星标 ' + count) : '星标';
-    if (label.textContent !== text) label.textContent = text;
-    // 仍被裁切时退化成只显示数量，保证百分比可见
-    if (count && starBtn.scrollWidth > starBtn.clientWidth + 2) {
-      var short = count;
-      if (label.textContent !== short) label.textContent = short;
-    }
+    var sb = alFindStar();
+    var sbLabel = sb ? (sb.getAttribute('aria-label') || '') : '';
+    var on = cnt.getAttribute('data-on') === '1' || /^Unstar/i.test(sbLabel);
+    var text = on ? '★ 已星标' : ('☆ 星标 ' + (count || ''));
+    text = text.replace(/\s+$/, '');
+    if (cnt.textContent !== text) cnt.textContent = text;
+    cnt.classList.toggle('on', on);
+  }
+
+  function alPlace() {
+    var sb = alFindStar();
+    var wrap = document.getElementById(AL_WRAP);
+    if (!sb || !wrap) return;
+    var r = sb.getBoundingClientRect();
+    var w = wrap.offsetWidth || 110, h = wrap.offsetHeight || 30;
+    var vw = window.innerWidth, vh = window.innerHeight;
+    // 按钮滚出屏幕时一起隐藏
+    if (r.bottom < 0 || r.top > vh) { wrap.style.display = 'none'; return; }
+    wrap.style.display = '';
+    var left = Math.min(Math.max(4, r.left), vw - w - 4);
+    var top = r.bottom + 6;
+    if (top + h > vh - 4) top = Math.max(4, r.top - h - 6);
+    wrap.style.left = Math.round(left) + 'px';
+    wrap.style.top = Math.round(top) + 'px';
   }
 
   function alCleanup() {
-    var b = document.getElementById(AL_BTN);
-    if (b) b.remove();
-    var labels = document.querySelectorAll('.ghst-al-label');
-    labels.forEach(function (n) {
-      var host = n.parentNode;
-      n.remove();
-      if (host && host.getAttribute && host.getAttribute('data-ghst-al') === '1') {
-        host.style.width = '';
-        host.style.minWidth = '';
-        host.style.paddingLeft = '';
-        host.style.paddingRight = '';
-        host.style.display = '';
-        host.style.alignItems = '';
-        host.removeAttribute('data-ghst-al');
-      }
-    });
+    var w = document.getElementById(AL_WRAP);
+    if (w) w.remove();
     alClose();
   }
 
   function alTryInit() {
-    // 已装过 restore-github-starlist 就不再插入
+    // 已装过 restore-github-starlist 就不重复
     if (document.getElementById('gh-add-to-list-btn')) { alCleanup(); return true; }
     var repo = currentRepo();
     if (!repo) { alCleanup(); return false; }
     var starBtn = alFindStar();
     if (!starBtn || !starBtn.parentNode) return false;
+    // 宽屏原生已把「Star + 数量」显示出来 → 不注入
     if (alHasNativeCaret(starBtn)) { alCleanup(); return true; }
 
-    alDecorateStar(starBtn);
-    if (document.getElementById(AL_BTN)) return true;
+    alEnsureStyle();
+    var wrap = document.getElementById(AL_WRAP);
+    if (!wrap) {
+      wrap = document.createElement('div');
+      wrap.id = AL_WRAP;
+      wrap.innerHTML = '<span class="ghst-al-cnt">☆ 星标</span>' +
+        '<button id="ghst-addlist-btn" type="button" title="加入列表" aria-label="加入列表">' + AL_CARET + '</button>';
+      document.body.appendChild(wrap);
 
-    var btn = starBtn.cloneNode(false);
-    btn.removeAttribute('id');
-    btn.removeAttribute('data-testid');
-    btn.removeAttribute('aria-label');
-    btn.removeAttribute('data-ghst-al');
-    btn.id = AL_BTN;
-    btn.type = 'button';
-    btn.title = '加入列表';
-    btn.setAttribute('aria-label', '加入列表');
-    btn.innerHTML = AL_CARET;
-    btn.style.width = 'auto';
-    btn.style.paddingLeft = '6px';
-    btn.style.paddingRight = '6px';
-    btn.style.minWidth = '0';
-    btn.addEventListener('click', function (e) {
-      e.preventDefault();
-      e.stopPropagation();
-      if (document.getElementById(AL_PANEL)) alClose();
-      else alShowPanel(btn, currentRepo() || repo);
-    });
-    starBtn.parentNode.insertBefore(btn, starBtn.nextSibling);
-    alJoin(starBtn, btn);
+      function toggle(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (document.getElementById(AL_PANEL)) alClose();
+        else alShowPanel(wrap, currentRepo() || repo);
+      }
+      wrap.querySelector('.ghst-al-cnt').addEventListener('click', toggle);
+      wrap.querySelector('#ghst-addlist-btn').addEventListener('click', toggle);
+    }
+    alRefreshLabel();
+    alPlace();
     return true;
   }
 
@@ -1422,30 +1355,20 @@
     setTimeout(function () {
       alScheduled = false;
       if (!alTryInit()) return;
-      var btn = document.getElementById(AL_BTN);
-      var starBtn = alFindStar();
-      if (btn && starBtn && starBtn.parentNode) {
-        alDecorateStar(starBtn);
-        if (btn.previousElementSibling !== starBtn) {
-          starBtn.parentNode.insertBefore(btn, starBtn.nextSibling);
-          alJoin(starBtn, btn);
-        } else {
-          var a = starBtn.getBoundingClientRect();
-          var b = btn.getBoundingClientRect();
-          if (Math.abs(a.top - b.top) > 4) alJoin(starBtn, btn);
-        }
-      }
-    }, 300);
+      alRefreshLabel();
+      alPlace();
+    }, 250);
   }
 
   (function () {
     alTryInit();
     var obs = new MutationObserver(alSchedule);
     if (document.documentElement) obs.observe(document.documentElement, { childList: true, subtree: true });
-    document.addEventListener('turbo:load', alTryInit);
-    document.addEventListener('turbo:render', alTryInit);
+    document.addEventListener('turbo:load', alSchedule);
+    document.addEventListener('turbo:render', alSchedule);
     window.addEventListener('resize', alSchedule);
     window.addEventListener('orientationchange', alSchedule);
+    window.addEventListener('scroll', alPlace, true);
   })();
 
   // ---------- 悬浮入口 ----------
