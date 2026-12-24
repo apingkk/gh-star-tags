@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GitHub 星标分类（标签管理）
 // @namespace    https://eta.local/gh-star-tags
-// @version      2.7.0
+// @version      2.7.1
 // @description  给 GitHub 星标仓库打标签分类；左侧垂直标签树（内联排序/反转、展开记忆）、常用入口（星标/复刻/我的仓库/开发者设置）、仓库页星标旁「▾ 加入列表」恢复 GitHub 移动端被移除的 Star Lists 入口、深浅色自适应、坚果云 WebDAV 同步｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        https://github.com/*
@@ -1266,13 +1266,7 @@
   }
 
   function alJoin(starBtn, btn) {
-    var parent = starBtn.parentNode;
-    if (parent && parent.nodeType === 1 && parent.children.length <= 3) {
-      parent.style.display = 'flex';
-      parent.style.flexDirection = 'row';
-      parent.style.alignItems = 'stretch';
-      parent.style.flexWrap = 'nowrap';
-    }
+    // 不改父容器布局：竖屏时强制 flex/nowrap 会把旁边的星标数挤出可视区
     starBtn.style.borderTopRightRadius = '0';
     starBtn.style.borderBottomRightRadius = '0';
     starBtn.style.marginRight = '0';
