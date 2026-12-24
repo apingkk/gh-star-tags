@@ -4,7 +4,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-五个针对手机浏览器的 Violentmonkey / Tampermonkey 脚本（外加已迁出的 H5 视频工具箱，见文末）：
+六个针对手机浏览器的 Violentmonkey / Tampermonkey 脚本（外加已迁出的 H5 视频工具箱，见文末）：
 
 | 脚本 | 安装 | 作用 |
 | --- | :---: | --- |
@@ -14,6 +14,7 @@
 | **网页剪贴板写入拦截** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/clip-guard.user.js) | 拦掉网页往系统剪贴板静默塞推广口令，黑白名单可切换、可导入导出 |
 | **网页翻译（双语对照）** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/page-translate.user.js) | 滚到哪翻到哪的整页双语翻译，动态菜单跟随翻译，划词即译，可选 Google / 微软 / 自填 LLM |
 | **纯文本网址自动转链接** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/linkify-text-urls.user.js) | 把页面里裸露的网址变成可点链接，中文标点处自动截断 |
+| **微软 Rewards 每日任务** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/bing-rewards.user.js) | 自动完成微软 Rewards 每日搜索与活动，随机词库、间隔与暂停可配（GPL-3.0） |
 
 > 点击「📥 点击安装」会打开脚本源码文件；如果装了 Violentmonkey / Tampermonkey，页面会直接弹出安装确认。
 > 没装的话先装脚本管理器：[Violentmonkey](https://violentmonkey.github.io/) · [Tampermonkey](https://www.tampermonkey.net/)
@@ -341,6 +342,51 @@ Google 和微软是免密钥公共接口，有失效风险；长期稳定建议�
 ---
 
 <details open>
+<summary><strong>六、微软 Rewards 每日任务（自用版）</strong></summary>
+
+<details open>
+<summary><strong>功能</strong></summary>
+
+自动完成 Microsoft Rewards 的每日搜索与活动，改写自 huaisha2049 的「Microsoft Bing Rewards每日任务脚本」（GPL-3.0）。
+
+- 搜索任务：按每日随机顺序的词库逐条搜索，每条前带随机等待，每 N 条插入一次长暂停，标题栏显示 `[已搜/目标]` 进度
+- 每日活动：搜索完成后自动进 Rewards 面板，逐个打开当天活动链接（每个停留数秒后回面板），最多打开若干条
+- 进度全程存 GM 存储，不再用 `sessionStorage`，`www.bing.com` 跳 `cn.bing.com` 不会丢进度
+- 词库：内置约 120 条中文查询词，可用百度热搜在线补充（失败自动回落内置），支持自定义词库 JSON 导入导出
+- 菜单：开始／停止／今日进度、搜索次数、随机间隔、长暂停、自动开始开关、热搜词库开关、词库导入导出、重置今日状态
+
+</details>
+
+<details open>
+<summary><strong>安装</strong></summary>
+
+- 点这里安装 → **[📥 安装 微软 Rewards 每日任务脚本](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/bing-rewards.user.js)**
+
+</details>
+
+<details open>
+<summary><strong>使用</strong></summary>
+
+- 打开任意 Bing 页面，在油猴菜单里点「▶ 开始今日任务」，之后页面会自动连续搜索并在结束后进 Rewards 面板
+- 中途想停：菜单「■ 停止今日任务」
+- 手机浏览器算作移动搜索（每日上限一般 20 次），PC 搜索配额需要桌面浏览器完成
+
+</details>
+
+<details open>
+<summary><strong>声明与限制</strong></summary>
+
+- 属于自动化刷积分，违反 Microsoft Rewards 服务条款，搜索频率与词库重复会被风控，可能当日不计分或清零积分，自行权衡
+- 每日活动多为需要人工作答的测验，本脚本只负责打开页面，不自动答题，能否计分取决于页面本身
+- 面板结构改版后活动链接可能找不到，此时会直接收尾，不影响搜索任务
+
+</details>
+
+</details>
+
+---
+
+<details open>
 <summary><strong>更新说明</strong></summary>
 
 每个版本的改动都记录在 [Releases](https://github.com/Apingkk/gh-star-tags/releases) 页面（含更新日志与可下载的 `.user.js` 附件），本 README 只描述当前功能，不再逐条罗列更新。
@@ -356,6 +402,7 @@ bing-skip-app-dialog.user.js      必应：点结果直达网页
 clip-guard.user.js                网页剪贴板写入拦截
 page-translate.user.js            网页翻译（双语对照）
 linkify-text-urls.user.js         纯文本网址自动转链接
+bing-rewards.user.js              微软 Rewards 每日任务（GPL-3.0）
 README.md
 LICENSE
 ```
