@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         网页翻译（双语对照 · 滚到哪翻到哪）
 // @namespace    https://eta.local/page-translate
-// @version      1.2.0
-// @description  整页懒加载双语翻译 + 动态菜单跟随 + 划词即译，支持 Google / 微软 / 自填 LLM 三种后端，可切换仅显示译文，常用站点可自动翻译，桌面模式可用｜AI 生成的自用脚本
+// @version      1.3.0
+// @description  整页懒加载双语翻译 + 动态菜单跟随 + 划词即译，支持 Google / 微软 / 自填 LLM 三种后端，可切换仅显示译文，自动检测页面语言触发自动翻译，桌面模式可用｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        *://*/*
 // @run-at       document-end
@@ -78,8 +78,9 @@
     displayMode: 'below',      // below（段落下方）| inline（行内追加）| only（仅译文）
     llm: { baseUrl: 'https://api.deepseek.com/v1', key: '', model: 'deepseek-chat' },
     ball: true,
-    autoOn: true,              // 常用站点自动翻译
-    autoSites: []              // 自动翻译的站点（hostname 或后缀，每行一个）
+    autoOn: true,              // 自动翻译：页面语言 ≠ 目标语言时自动开始
+    autoSites: [],             // 强制自动翻译的站点
+    neverSites: []             // 不自动翻译的站点
   };
 
   const LANGS = {
@@ -102,7 +103,9 @@
     if (['below', 'inline', 'only'].indexOf(c.displayMode) < 0) c.displayMode = 'below';
     if (['google', 'microsoft', 'llm'].indexOf(c.engine) < 0) c.engine = 'google';
     if (!Array.isArray(c.autoSites)) c.autoSites = [];
+    if (!Array.isArray(c.neverSites)) c.neverSites = [];
     c.autoSites = c.autoSites.map(normHost).filter(Boolean);
+    c.neverSites = c.neverSites.map(normHost).filter(Boolean);
     return c;
   }
   function saveCfg() { gmSet(CFG_KEY, cfg); }
@@ -119,16 +122,86 @@
     return s;
   }
 
-  // 当前页面是否在该站点名单里（支持子域）
-  function siteMatch(host) {
+  // 站点是否命中某个名单（支持子域）
+  function siteIn(list, host) {
+    if (!list || !list.length) return false;
     host = normHost(host || location.hostname);
     if (!host) return false;
-    for (var i = 0; i < cfg.autoSites.length; i++) {
-      var s = cfg.autoSites[i];
+    for (var i = 0; i < list.length; i++) {
+      var s = normHost(list[i]);
       if (!s) continue;
       if (host === s || host.slice(-(s.length + 1)) === '.' + s) return true;
     }
     return false;
+  }
+  function siteMatch(host) { return siteIn(cfg.autoSites, host); }
+
+  // ---------- 页面语言检测 ----------
+  const LANG_NAMES = {
+    zh: '中文', ja: '日本語', ko: '한국어', ru: 'Русский',
+    en: 'English', fr: 'Français', de: 'Deutsch', es: 'Español', th: 'ไทย', ar: 'العربية'
+  };
+
+  function langBase(code) {
+    return String(code || '').toLowerCase().split(/[-_]/)[0];
+  }
+
+  // 返回语言学代码（zh / ja / ko / ru / en / fr / de / es ...），检测不出返回 ''
+  function detectDocLang() {
+    let langAttr = '';
+    try {
+      langAttr = String(document.documentElement.lang
+        || document.documentElement.getAttribute('xml:lang') || '').toLowerCase().trim();
+    } catch (e) {}
+
+    let text = '';
+    try {
+      text = document.body ? (document.body.innerText || document.body.textContent || '') : '';
+    } catch (e) { text = ''; }
+    const smp = text.replace(/\s+/g, '').slice(0, 4000);
+
+    let han = 0, kana = 0, hangul = 0, cyr = 0, lat = 0;
+    for (let i = 0; i < smp.length; i++) {
+      const c = smp.charCodeAt(i);
+      if (c >= 0x4e00 && c <= 0x9fff) han++;
+      else if (c >= 0x3040 && c <= 0x30ff) kana++;
+      else if (c >= 0xac00 && c <= 0xd7af) hangul++;
+      else if (c >= 0x0400 && c <= 0x04ff) cyr++;
+      else if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) lat++;
+    }
+    const total = han + kana + hangul + cyr + lat;
+
+    let byText = '';
+    if (total >= 30) {
+      if (kana >= 6 && kana / (kana + han + 1) > 0.05) byText = 'ja';
+      else if (hangul / total > 0.25) byText = 'ko';
+      else if (han / total > 0.25) byText = 'zh';
+      else if (cyr / total > 0.25) byText = 'ru';
+      else if (lat / total > 0.25) {
+        const b = langBase(langAttr);
+        byText = (b && b !== 'zh' && b !== 'ja' && b !== 'ko' && b !== 'ru') ? b : 'en';
+      }
+    }
+    if (byText) return byText;
+    return langAttr ? langBase(langAttr) : '';
+  }
+
+  // 页面语言和目标语言是否一致（一致就不必自动翻译）
+  function pageLangMatchesTarget() {
+    const d = detectDocLang();
+    if (!d) return false;
+    return d === langBase(cfg.targetLang);
+  }
+
+  // 是否应该自动开始翻译
+  function shouldAutoTranslate() {
+    if (!cfg.autoOn) return false;
+    const here = normHost(location.hostname);
+    if (siteIn(cfg.neverSites, here)) return false;     // 明确排除
+    if (siteIn(cfg.autoSites, here)) return true;       // 强制翻译
+    const d = detectDocLang();
+    if (!d) return false;                               // 检测不出语言，别乱翻
+    return d !== langBase(cfg.targetLang);
   }
 
   /* ============================================================
@@ -677,20 +750,47 @@
     border:1px solid rgba(255,255,255,.18);touch-action:none;user-select:none;cursor:pointer;opacity:.92;}
   .ball.on{background:#2d7ff9;}
   .ball:active{transform:scale(.94);}
-  .panel{position:fixed;background:#15181d;color:#e9edf2;border-radius:14px;padding:12px 12px 10px;
+  .panel{position:fixed;background:#15181d;color:#e9edf2;border-radius:16px;padding:0;
     box-shadow:0 8px 28px rgba(0,0,0,.5);font:13px/1.5 -apple-system,"Noto Sans SC",system-ui,sans-serif;
-    max-height:74vh;overflow:auto;display:none;border:1px solid rgba(255,255,255,.08);}
-  .hd{display:flex;justify-content:space-between;align-items:center;font-weight:600;font-size:14px;margin-bottom:10px;}
-  .x{cursor:pointer;padding:2px 6px;color:#8b949e;font-size:15px;}
+    max-height:80vh;overflow:hidden;display:none;border:1px solid rgba(255,255,255,.08);}
+  .phead{display:flex;align-items:center;gap:10px;padding:13px 14px 10px;}
+  .logo{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,#2d7ff9,#37b0f5);
+    display:flex;align-items:center;justify-content:center;font:700 15px/1 -apple-system,system-ui,sans-serif;
+    color:#fff;flex:0 0 auto;}
+  .ptitle{font-size:15px;font-weight:600;line-height:1.3;}
+  .pver{font-size:11px;color:#6b7684;line-height:1.3;}
+  .x{margin-left:auto;cursor:pointer;padding:6px;color:#8b949e;font-size:16px;}
   .x:active{color:#fff;}
+  .pg{display:none;padding:0 15px 16px;overflow:auto;max-height:calc(80vh - 58px);}
+  .pg.on{display:block;}
+  .searchbox{display:flex;align-items:center;gap:8px;background:#1c2129;border:1px solid #2a3038;
+    border-radius:12px;padding:9px 12px;margin-bottom:12px;}
+  .searchbox input{flex:1;min-width:0;background:none;border:none;padding:0;font:13px/1.3 inherit;
+    color:#e9edf2;outline:none;}
+  .sico{color:#7b8794;font-size:15px;}
+  .gtitle{font-size:12px;color:#7b8794;margin:15px 0 5px;letter-spacing:.02em;}
+  .item{display:flex;align-items:center;gap:10px;padding:11px 12px;border-radius:12px;cursor:pointer;
+    margin:0 -4px;}
+  .item:hover,.item:active{background:#1c2129;}
+  .ico{width:20px;text-align:center;color:#8fa3bf;font-size:14px;flex:0 0 auto;}
+  .itxt{flex:1;font-size:13.5px;}
+  .ival{font-size:12px;color:#6b7684;max-width:48%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .chev{color:#4a5563;font-size:15px;}
+  .back{display:flex;align-items:center;gap:6px;padding:6px 0 10px;color:#4d9bff;cursor:pointer;
+    font-size:13px;}
+  .back:active{opacity:.7;}
+  .kvt{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 2px;
+    border-bottom:1px solid #1e242c;font-size:13px;color:#9aa4b2;}
+  .kvt b{font-weight:500;color:#c9d3df;text-align:right;}
   .row{display:flex;align-items:center;gap:8px;margin:7px 0;}
   .row label{flex:0 0 74px;color:#9aa4b2;font-size:12px;}
   select,input{flex:1;min-width:0;background:#0e1116;color:#e9edf2;border:1px solid #2a3038;
     border-radius:8px;padding:7px 8px;font:13px/1.2 inherit;outline:none;}
   select:focus,input:focus,textarea:focus{border-color:#2d7ff9;}
   textarea{flex:1;min-width:0;background:#0e1116;color:#e9edf2;border:1px solid #2a3038;
-    border-radius:8px;padding:7px 8px;font:12px/1.6 inherit;outline:none;resize:vertical;font-family:inherit;}
-  .sw{flex:1;padding:9px 10px;border-radius:9px;border:1px solid #2a3038;background:#1c2129;
+    border-radius:8px;padding:7px 8px;font:12px/1.6 inherit;outline:none;resize:vertical;
+    font-family:inherit;}
+  .sw{flex:1;padding:10px 10px;border-radius:10px;border:1px solid #2a3038;background:#1c2129;
     text-align:center;cursor:pointer;font-size:13px;}
   .sw.on{background:#16281a;border-color:#2e5b3a;color:#7fe0a0;}
   button{font:13px/1 inherit;border-radius:9px;padding:11px 12px;border:1px solid #2a3038;
@@ -699,10 +799,9 @@
   .big{flex:1;background:#2d7ff9;border-color:#2d7ff9;font-weight:600;}
   .big.stop{background:#3a2020;border-color:#7a3030;color:#ffb4b4;}
   .ghost{flex:0 0 auto;color:#c8d0da;}
-  .sec{margin:12px 0 4px;font-size:12px;color:#7b8794;border-top:1px solid #232830;padding-top:8px;}
   .small{font-size:12px;color:#8b949e;justify-content:space-between;}
   .link{color:#4d9bff;cursor:pointer;}
-  .tip{margin-top:10px;font-size:11px;line-height:1.5;color:#6b7684;}
+  .tip{margin-top:10px;font-size:11.5px;line-height:1.6;color:#6b7684;}
   .toast{position:fixed;left:50%;transform:translateX(-50%);background:rgba(20,24,30,.94);color:#fff;
     padding:8px 14px;border-radius:20px;font:13px/1.2 -apple-system,system-ui,sans-serif;display:none;
     max-width:86vw;text-align:center;border:1px solid rgba(255,255,255,.1);}
@@ -720,50 +819,112 @@
   const UI_HTML = `
   <div class="ball" id="ball">译</div>
   <div class="panel" id="panel">
-    <div class="hd"><span>网页翻译</span><span class="x" id="close">✕</span></div>
-    <div class="row">
-      <button class="big" id="toggle">翻译本页</button>
-      <button class="ghost" id="clear">还原</button>
+    <div class="phead">
+      <span class="logo">译</span>
+      <div style="flex:1;min-width:0">
+        <div class="ptitle">网页翻译</div>
+        <div class="pver" id="pver">v1.3.0</div>
+      </div>
+      <span class="x" id="close">✕</span>
     </div>
-    <div class="row"><label>引擎</label>
-      <select id="engine">
-        <option value="google">Google（免配置）</option>
-        <option value="microsoft">微软 Edge（免配置）</option>
-        <option value="llm">LLM（自填）</option>
-      </select>
+
+    <div class="pg on" id="pg-home">
+      <div class="searchbox"><span class="sico">⌕</span><input id="search" placeholder="在设置中搜索" autocomplete="off"></div>
+      <div class="row">
+        <button class="big" id="toggle">翻译本页</button>
+        <button class="ghost" id="clear">还原</button>
+      </div>
+      <div class="gtitle">通用</div>
+      <div class="item" data-go="overview" data-kw="概览 状态 页面语言 目标语言 引擎 缓存">
+        <span class="ico">◉</span><span class="itxt">概览</span>
+        <span class="ival" id="v-overview"></span><span class="chev">›</span>
+      </div>
+      <div class="item" data-go="display" data-kw="译文显示 外观 样式 段落下方 行内追加 仅译文 隐藏原文">
+        <span class="ico">◐</span><span class="itxt">译文显示</span>
+        <span class="ival" id="v-display"></span><span class="chev">›</span>
+      </div>
+      <div class="item" data-go="auto" data-kw="自动翻译 语言检测 站点例外 名单 强制 排除">
+        <span class="ico">⟳</span><span class="itxt">自动翻译</span>
+        <span class="ival" id="v-auto"></span><span class="chev">›</span>
+      </div>
+      <div class="gtitle">服务与接口</div>
+      <div class="item" data-go="service" data-kw="服务配置 引擎 google 微软 llm 目标语言 api key base url model">
+        <span class="ico">{ }</span><span class="itxt">服务配置</span>
+        <span class="ival" id="v-service"></span><span class="chev">›</span>
+      </div>
+      <div class="item" data-go="data" data-kw="缓存 清空 悬浮球 数据">
+        <span class="ico">⛁</span><span class="itxt">缓存与数据</span>
+        <span class="ival" id="v-data"></span><span class="chev">›</span>
+      </div>
     </div>
-    <div class="row"><label>目标语言</label><select id="lang"></select></div>
-    <div class="row"><label>译文显示</label>
-      <select id="mode">
-        <option value="below">段落下方</option>
-        <option value="inline">行内追加</option>
-        <option value="only">仅译文（隐藏原文）</option>
-      </select>
+
+    <div class="pg" id="pg-overview">
+      <div class="back" data-back="home">‹ 概览</div>
+      <div class="kvt"><span>翻译状态</span><b id="ov-state">未翻译</b></div>
+      <div class="kvt"><span>页面语言</span><b id="ov-lang">—</b></div>
+      <div class="kvt"><span>目标语言</span><b id="ov-target">简体中文</b></div>
+      <div class="kvt"><span>翻译引擎</span><b id="ov-engine">Google</b></div>
+      <div class="kvt"><span>译文显示</span><b id="ov-mode">段落下方</b></div>
+      <div class="kvt"><span>已译段落</span><b id="ov-count">0</b></div>
+      <div class="row" style="margin-top:14px">
+        <button class="big" id="toggle2">翻译本页</button>
+        <button class="ghost" id="clear2">还原</button>
+      </div>
     </div>
-    <div class="sec">自动翻译</div>
-    <div class="row">
-      <span class="sw" id="autoSw">自动翻译：开启</span>
-      <button class="ghost" id="siteToggle">加入本站</button>
+
+    <div class="pg" id="pg-display">
+      <div class="back" data-back="home">‹ 译文显示</div>
+      <div class="row"><label>显示方式</label>
+        <select id="mode">
+          <option value="below">段落下方</option>
+          <option value="inline">行内追加</option>
+          <option value="only">仅译文（隐藏原文）</option>
+        </select>
+      </div>
+      <div class="tip">段落下方：整段译文跟在原文后面，左侧细竖线标记。<br>行内追加：译文另起一行弱化显示，适合目录与短标签。<br>仅译文：隐藏原文，译文顶替原位置并沿用原文的字号与行距。</div>
     </div>
-    <div class="row">
-      <textarea id="autoList" rows="3" placeholder="每行一个站点，如 news.cn（含子域）"></textarea>
+
+    <div class="pg" id="pg-auto">
+      <div class="back" data-back="home">‹ 自动翻译</div>
+      <div class="row"><span class="sw" id="autoSw">自动翻译：开启</span></div>
+      <div class="tip">打开页面时自动检测页面语言，与目标语言不同就自动开始翻译，不用点悬浮球；已经是目标语言的页面不会触发。</div>
+      <div class="gtitle">站点例外</div>
+      <div class="row">
+        <textarea id="autoList" rows="4" placeholder="每行一个站点，! 开头表示不自动翻译"></textarea>
+      </div>
+      <div class="row small">
+        <span id="siteState">名单 0 个</span>
+        <span class="link" id="siteSave">保存</span>
+        <span class="link" id="siteExport">导出</span>
+        <span class="link" id="siteImport">导入</span>
+      </div>
+      <div class="row"><button class="ghost" id="siteToggle" style="flex:1">加入本站（强制自动翻译）</button></div>
     </div>
-    <div class="row small">
-      <span id="siteState">名单 0 个</span>
-      <span class="link" id="siteSave">保存名单</span>
-      <span class="link" id="siteExport">导出</span>
-      <span class="link" id="siteImport">导入</span>
+
+    <div class="pg" id="pg-service">
+      <div class="back" data-back="home">‹ 服务配置</div>
+      <div class="row"><label>引擎</label>
+        <select id="engine">
+          <option value="google">Google（免配置）</option>
+          <option value="microsoft">微软 Edge（免配置）</option>
+          <option value="llm">LLM（自填）</option>
+        </select>
+      </div>
+      <div class="row"><label>目标语言</label><select id="lang"></select></div>
+      <div class="gtitle">LLM（OpenAI 兼容）</div>
+      <div class="row"><label>Base URL</label><input id="llmBase" placeholder="https://api.deepseek.com/v1"></div>
+      <div class="row"><label>API Key</label><input id="llmKey" type="password" placeholder="sk-..."></div>
+      <div class="row"><label>Model</label><input id="llmModel" placeholder="deepseek-chat"></div>
+      <div class="tip">Google / 微软走免密钥公共接口，可能因网络或官方调整失效；LLM 需自填密钥，密钥只存在本机 GM 存储里，不会上传。</div>
     </div>
-    <div class="sec">LLM（OpenAI 兼容）</div>
-    <div class="row"><label>Base URL</label><input id="llmBase" placeholder="https://api.deepseek.com/v1"></div>
-    <div class="row"><label>API Key</label><input id="llmKey" type="password" placeholder="sk-..."></div>
-    <div class="row"><label>Model</label><input id="llmModel" placeholder="deepseek-chat"></div>
-    <div class="row small">
-      <span id="cacheInfo">缓存 0 条</span>
-      <span class="link" id="clearCache">清空缓存</span>
-      <span class="link" id="hideBall">隐藏悬浮球</span>
+
+    <div class="pg" id="pg-data">
+      <div class="back" data-back="home">‹ 缓存与数据</div>
+      <div class="kvt"><span>缓存条数</span><b id="cacheInfo">0 条</b></div>
+      <div class="row" style="margin-top:12px"><button class="ghost" id="clearCache" style="flex:1">清空缓存</button></div>
+      <div class="row"><button class="ghost" id="hideBall" style="flex:1">隐藏悬浮球</button></div>
+      <div class="tip">悬浮球隐藏后可从脚本管理器的脚本菜单里选「翻译设置」重新打开面板。</div>
     </div>
-    <div class="tip">Google / 微软走免密钥公共接口，可能因网络或官方调整失效；LLM 需自填密钥，密钥只存在本机 GM 存储里，不会上传。</div>
   </div>
   <div class="selbtn" id="selBtn">翻译</div>
   <div class="bubble" id="bubble">
@@ -804,6 +965,12 @@
       langSel.appendChild(o);
     });
 
+    const ver = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '';
+    if (ver) {
+      const pv = shadow.getElementById('pver');
+      if (pv) pv.textContent = 'v' + ver;
+    }
+
     elBall.style.display = cfg.ball ? 'flex' : 'none';
     bindUI();
     placeBall();
@@ -838,6 +1005,14 @@
   function updateBall() {
     if (!elBall) return;
     elBall.classList.toggle('on', state.running);
+    if (shadow) {
+      ['toggle', 'toggle2'].forEach(function (id) {
+        const b = shadow.getElementById(id);
+        if (!b) return;
+        b.textContent = state.running ? '停止翻译' : '翻译本页';
+        b.classList.toggle('stop', state.running);
+      });
+    }
   }
 
   function openPanel() {
@@ -853,53 +1028,104 @@
   }
   function closePanel() { if (elPanel) elPanel.style.display = 'none'; }
 
+  const MODE_NAMES = { below: '段落下方', inline: '行内追加', only: '仅译文' };
+  const ENGINE_NAMES = { google: 'Google', microsoft: '微软 Edge', llm: 'LLM' };
+
+  // 设置面板内页面切换（home / overview / display / auto / service / data）
+  function showPage(name) {
+    if (!shadow) return;
+    const pages = shadow.querySelectorAll('.pg');
+    for (let i = 0; i < pages.length; i++) {
+      pages[i].classList.toggle('on', pages[i].id === 'pg-' + name);
+    }
+    if (name !== 'home') syncPanel();
+  }
+
   function syncPanel() {
     if (!elPanel) return;
-    shadow.getElementById('engine').value = cfg.engine;
-    shadow.getElementById('lang').value = cfg.targetLang;
-    shadow.getElementById('mode').value = cfg.displayMode;
-    shadow.getElementById('llmBase').value = cfg.llm.baseUrl;
-    shadow.getElementById('llmKey').value = cfg.llm.key;
-    shadow.getElementById('llmModel').value = cfg.llm.model;
-    const btn = shadow.getElementById('toggle');
-    btn.textContent = state.running ? '停止翻译' : '翻译本页';
-    btn.classList.toggle('stop', state.running);
-    shadow.getElementById('cacheInfo').textContent = '缓存 ' + Object.keys(cache).length + ' 条';
+    const $ = function (id) { return shadow.getElementById(id); };
+    const langName = LANGS[cfg.targetLang].name;
+    const modeName = MODE_NAMES[cfg.displayMode] || cfg.displayMode;
+    const engName = ENGINE_NAMES[cfg.engine] || cfg.engine;
 
-    const sw = shadow.getElementById('autoSw');
+    $('engine').value = cfg.engine;
+    $('lang').value = cfg.targetLang;
+    $('mode').value = cfg.displayMode;
+    $('llmBase').value = cfg.llm.baseUrl;
+    $('llmKey').value = cfg.llm.key;
+    $('llmModel').value = cfg.llm.model;
+
+    // 主列表摘要
+    const here = normHost(location.hostname);
+    const forced = siteIn(cfg.autoSites, here);
+    const blocked = siteIn(cfg.neverSites, here);
+    $('v-overview').textContent = state.running ? '翻译中' : '未翻译';
+    $('v-display').textContent = modeName;
+    $('v-auto').textContent = !cfg.autoOn ? '已关闭'
+      : (blocked ? '本站已排除' : (forced ? '本站强制' : '按语言检测'));
+    $('v-service').textContent = engName + ' · ' + langName;
+    $('v-data').textContent = '缓存 ' + Object.keys(cache).length + ' 条';
+
+    // 概览页
+    const dl = detectDocLang();
+    $('ov-state').textContent = state.running ? '翻译中' : '未翻译';
+    $('ov-lang').textContent = dl ? (LANG_NAMES[dl] || dl.toUpperCase()) : '未识别';
+    $('ov-target').textContent = langName;
+    $('ov-engine').textContent = engName;
+    $('ov-mode').textContent = modeName;
+    $('ov-count').textContent = String(document.querySelectorAll('.pt-trans').length);
+
+    // 自动翻译页
+    const sw = $('autoSw');
     sw.textContent = '自动翻译：' + (cfg.autoOn ? '开启' : '关闭');
     sw.classList.toggle('on', !!cfg.autoOn);
-    const here = normHost(location.hostname);
-    const inList = siteMatch(here);
-    shadow.getElementById('siteToggle').textContent = inList ? '移出本站' : '加入本站';
-    shadow.getElementById('autoList').value = cfg.autoSites.join('\n');
-    shadow.getElementById('siteState').textContent = '名单 ' + cfg.autoSites.length + ' 个'
-      + (inList ? ' · 本站已开启' : ' · 本站未加入');
+    $('autoList').value = siteText();
+    $('siteToggle').textContent = forced ? '移出本站（取消强制）' : '加入本站（强制自动翻译）';
+    $('siteState').textContent = '强制 ' + cfg.autoSites.length + ' 个 · 排除 ' + cfg.neverSites.length + ' 个'
+      + (blocked ? ' · 本站已排除' : (forced ? ' · 本站已强制' : ''));
+
+    // 数据页
+    $('cacheInfo').textContent = Object.keys(cache).length + ' 条';
   }
 
-  // 名单解析 / 保存 / 导入导出
-  function parseSiteList(text) {
-    const out = [];
-    String(text || '').split(/[\s,，;；]+/).forEach(function (x) {
-      const h = normHost(x);
-      if (h && out.indexOf(h) < 0) out.push(h);
+  // 名单解析 / 保存 / 导入导出（! 前缀 = 不自动翻译）
+  function parseSiteText(text) {
+    const always = [], never = [];
+    String(text || '').split(/[\s,，;；]+/).forEach(function (raw) {
+      if (!raw) return;
+      let v = raw, neg = false;
+      if (v.charAt(0) === '!' || v.charAt(0) === '！') { neg = true; v = v.slice(1); }
+      const h = normHost(v);
+      if (!h) return;
+      if (neg) { if (never.indexOf(h) < 0) never.push(h); }
+      else if (always.indexOf(h) < 0) always.push(h);
     });
-    return out;
+    // 同一站点同时出现时，排除优先
+    for (let i = always.length - 1; i >= 0; i--) {
+      if (never.indexOf(always[i]) >= 0) always.splice(i, 1);
+    }
+    return { always: always, never: never };
   }
 
-  function applySiteList(list, quiet) {
-    cfg.autoSites = list;
+  function siteText() {
+    return cfg.autoSites.concat(cfg.neverSites.map(function (h) { return '!' + h; })).join('\n');
+  }
+
+  function applySiteList(parsed, quiet) {
+    cfg.autoSites = parsed.always || [];
+    cfg.neverSites = parsed.never || [];
     saveCfg();
     syncPanel();
-    if (!quiet) toast('名单已保存（' + list.length + ' 个）');
+    if (!quiet) toast('站点例外已保存');
   }
 
   function exportSiteList() {
     const payload = {
       format: 'page-translate-auto-sites',
-      version: 1,
+      version: 2,
       autoOn: !!cfg.autoOn,
-      sites: cfg.autoSites
+      sites: cfg.autoSites,
+      never: cfg.neverSites
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -912,7 +1138,7 @@
     setTimeout(function () {
       try { a.remove(); URL.revokeObjectURL(url); } catch (e) {}
     }, 3000);
-    toast('已导出 ' + cfg.autoSites.length + ' 个站点');
+    toast('已导出（强制 ' + cfg.autoSites.length + ' · 排除 ' + cfg.neverSites.length + '）');
   }
 
   function importSiteList() {
@@ -925,23 +1151,25 @@
       if (!f) { inp.remove(); return; }
       const fr = new FileReader();
       fr.onload = function () {
-        let list = [];
+        let parsed = { always: [], never: [] };
         let autoOn = null;
         try {
           const j = JSON.parse(String(fr.result));
-          if (Array.isArray(j)) list = j;
-          else if (j && Array.isArray(j.sites)) { list = j.sites; autoOn = j.autoOn; }
-          else list = parseSiteList(String(fr.result));
+          if (Array.isArray(j)) parsed = parseSiteText(j.join('\n'));
+          else if (j && Array.isArray(j.sites)) {
+            parsed = parseSiteText(j.sites.join('\n'));
+            if (Array.isArray(j.never)) {
+              parsed.never = j.never.map(normHost).filter(Boolean);
+              parsed.always = parsed.always.filter(function (h) { return parsed.never.indexOf(h) < 0; });
+            }
+            autoOn = j.autoOn;
+          } else parsed = parseSiteText(String(fr.result));
         } catch (e) {
-          list = parseSiteList(String(fr.result));   // 不是 JSON 就按纯文本解析
+          parsed = parseSiteText(String(fr.result));
         }
-        const merged = [];
-        parseSiteList(list.join('\n')).forEach(function (h) {
-          if (merged.indexOf(h) < 0) merged.push(h);
-        });
         if (autoOn !== null && autoOn !== undefined) cfg.autoOn = !!autoOn;
-        applySiteList(merged, true);
-        toast('已导入 ' + merged.length + ' 个站点');
+        applySiteList(parsed, true);
+        toast('已导入（强制 ' + parsed.always.length + ' · 排除 ' + parsed.never.length + '）');
       };
       fr.onerror = function () { toast('读取文件失败'); };
       fr.readAsText(f);
@@ -968,11 +1196,46 @@
     elBall.addEventListener('pointercancel', function () { clearTimeout(pressTimer); });
 
     $('close').addEventListener('click', closePanel);
-    $('toggle').addEventListener('click', function () {
-      if (state.running) stopPageTranslate(); else startPageTranslate();
-      syncPanel();
+    ['toggle', 'toggle2'].forEach(function (id) {
+      const b = $(id);
+      if (b) b.addEventListener('click', function () {
+        if (state.running) stopPageTranslate(); else startPageTranslate();
+        syncPanel();
+      });
     });
-    $('clear').addEventListener('click', function () { stopPageTranslate(); syncPanel(); });
+    ['clear', 'clear2'].forEach(function (id) {
+      const b = $(id);
+      if (b) b.addEventListener('click', function () { stopPageTranslate(); syncPanel(); });
+    });
+
+    // 列表项 → 二级页；返回箭头 → 主页
+    shadow.querySelectorAll('#pg-home .item').forEach(function (it) {
+      it.addEventListener('click', function () { showPage(it.getAttribute('data-go')); });
+    });
+    shadow.querySelectorAll('.back').forEach(function (b) {
+      b.addEventListener('click', function () { showPage(b.getAttribute('data-back') || 'home'); });
+    });
+
+    // 搜索过滤
+    $('search').addEventListener('input', function () {
+      const q = this.value.trim().toLowerCase();
+      const items = shadow.querySelectorAll('#pg-home .item');
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        const hay = ((it.getAttribute('data-kw') || '') + ' ' + it.textContent).toLowerCase();
+        it.style.display = (!q || hay.indexOf(q) >= 0) ? '' : 'none';
+      }
+      const gtitles = shadow.querySelectorAll('#pg-home .gtitle');
+      for (let i = 0; i < gtitles.length; i++) {
+        const g = gtitles[i];
+        let n = g.nextElementSibling, any = false;
+        while (n && !n.classList.contains('gtitle')) {
+          if (n.classList.contains('item') && n.style.display !== 'none') any = true;
+          n = n.nextElementSibling;
+        }
+        g.style.display = any ? '' : 'none';
+      }
+    });
 
     $('engine').addEventListener('change', function (e) { cfg.engine = e.target.value; saveCfg(); });
     $('lang').addEventListener('change', function (e) {
@@ -998,16 +1261,18 @@
       const i = cfg.autoSites.indexOf(here);
       if (i >= 0) {
         cfg.autoSites.splice(i, 1);
-        toast('已移出：' + here);
+        toast('已移出强制名单：' + here);
       } else {
         cfg.autoSites.push(here);
-        toast('已加入：' + here);
+        const j = cfg.neverSites.indexOf(here);
+        if (j >= 0) cfg.neverSites.splice(j, 1);
+        toast('已加入强制名单：' + here);
       }
       cfg.autoSites = cfg.autoSites.map(normHost).filter(Boolean);
       saveCfg(); syncPanel();
     });
     $('siteSave').addEventListener('click', function () {
-      applySiteList(parseSiteList($('autoList').value));
+      applySiteList(parseSiteText($('autoList').value));
     });
     $('siteExport').addEventListener('click', exportSiteList);
     $('siteImport').addEventListener('click', importSiteList);
@@ -1132,21 +1397,26 @@
       } catch (e) {}
     }
 
-    // 常用站点自动翻译：命名单则等页面有点内容后直接开始
-    if (cfg.autoOn && siteMatch(location.hostname)) autoStart();
+    // 自动翻译：等页面有正文后检测语言，与目标语言不同才翻
+    if (cfg.autoOn) autoStart();
   }
 
-  // 等 body 有内容再开始，最多等 10 秒
   function autoStart() {
     if (state.autoDone) return;
     state.autoDone = true;
     const tryStart = function (n) {
       if (state.running) return;
-      if (document.body && document.body.childElementCount) { startPageTranslate(); return; }
-      if (n > 40) return;
-      setTimeout(function () { tryStart(n + 1); }, 250);
+      if (!document.body) {
+        if (n < 30) setTimeout(function () { tryStart(n + 1); }, 300);
+        return;
+      }
+      let len = 0;
+      try { len = (document.body.innerText || '').replace(/\s+/g, '').length; } catch (e) {}
+      if (len < 80 && n < 20) { setTimeout(function () { tryStart(n + 1); }, 350); return; }
+      if (!shouldAutoTranslate()) return;
+      startPageTranslate();
     };
-    setTimeout(function () { tryStart(0); }, 300);
+    setTimeout(function () { tryStart(0); }, 400);
   }
 
   if (document.readyState === 'loading') {
