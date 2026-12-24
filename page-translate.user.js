@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         网页翻译（双语对照 · 滚到哪翻到哪）
 // @namespace    https://eta.local/page-translate
-// @version      1.4.0
+// @version      1.4.1
 // @description  整页懒加载双语翻译 + 动态菜单跟随 + 划词即译，支持 Google / 微软 / 自填 LLM 三种后端，可切换仅显示译文，自动检测页面语言触发自动翻译，桌面模式可用｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        *://*/*
@@ -78,6 +78,7 @@
     displayMode: 'below',      // below（段落下方）| inline（行内追加）| only（仅译文）
     llm: { preset: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', key: '', model: 'deepseek-flash' },
     ball: true,
+    ballPos: { edge: 'right', pos: 0.72 },   // 悬浮球吸附边与沿边位置（0-1）
     selOn: true,               // 划词翻译开关
     autoOn: true,              // 自动翻译：页面语言 ≠ 目标语言时自动开始
     autoSites: [],             // 强制自动翻译的站点
@@ -122,6 +123,10 @@
     const pre = LLM_PRESETS[c.llm.preset];
     if (pre && pre.baseUrl && !c.llm.baseUrl) c.llm.baseUrl = pre.baseUrl;
     if (pre && pre.model && !c.llm.model) c.llm.model = pre.model;
+    if (!c.ballPos || typeof c.ballPos !== 'object') c.ballPos = { edge: 'right', pos: 0.72 };
+    if (['left', 'right', 'top', 'bottom'].indexOf(c.ballPos.edge) < 0) c.ballPos.edge = 'right';
+    c.ballPos.pos = Math.min(1, Math.max(0, Number(c.ballPos.pos)));
+    if (isNaN(c.ballPos.pos)) c.ballPos.pos = 0.72;
     if (!Array.isArray(c.autoSites)) c.autoSites = [];
     if (!Array.isArray(c.neverSites)) c.neverSites = [];
     c.autoSites = c.autoSites.map(normHost).filter(Boolean);
@@ -771,6 +776,7 @@
     border:1px solid rgba(255,255,255,.24);touch-action:none;user-select:none;cursor:pointer;opacity:.94;}
   .ball.on{background:#1f8b4c;}
   .ball:active{transform:scale(.94);}
+  .ball.drag{transform:scale(1.08);opacity:1;box-shadow:0 6px 18px rgba(0,0,0,.36);}
   .mask{position:fixed;inset:0;background:rgba(0,0,0,.3);opacity:0;pointer-events:none;
     transition:opacity .2s ease;z-index:2;}
   .mask.open{opacity:1;pointer-events:auto;}
@@ -1098,6 +1104,7 @@
       <div class="kvt"><span>缓存条数</span><b id="cacheInfo">0 条</b></div>
       <div class="actrow" style="margin-top:12px"><button id="clearCache" style="flex:1">清空缓存</button></div>
       <div class="actrow"><button id="hideBall" style="flex:1">隐藏悬浮球</button></div>
+      <div class="actrow"><button id="resetBall" style="flex:1">重置悬浮球位置</button></div>
       <div class="tip">悬浮球隐藏后可从脚本菜单里选「翻译设置」重新打开面板。</div>
     </div>
   </div>
@@ -1167,11 +1174,58 @@
     return { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight };
   }
 
+  function ballSize() {
+    const d = elBall && elBall.offsetWidth ? elBall.offsetWidth : 42;
+    return d || 42;
+  }
+
+  // 按吸附边和沿边位置停下来
   function placeBall() {
     if (!elBall) return;
-    const p = vp();
-    elBall.style.left = Math.max(p.x + 4, p.x + p.w - 52) + 'px';
-    elBall.style.top = (p.y + p.h - 150) + 'px';
+    const p = vp(), S = ballSize(), pad = 4;
+    const bp = cfg.ballPos || { edge: 'right', pos: 0.72 };
+    const pos = Math.min(1, Math.max(0, Number(bp.pos) || 0));
+    const alongY = Math.max(0, p.h - S - pad * 2);
+    const alongX = Math.max(0, p.w - S - pad * 2);
+    let left, top;
+    if (bp.edge === 'left') { left = p.x + pad; top = p.y + pad + pos * alongY; }
+    else if (bp.edge === 'right') { left = p.x + p.w - S - pad; top = p.y + pad + pos * alongY; }
+    else if (bp.edge === 'top') { top = p.y + pad; left = p.x + pad + pos * alongX; }
+    else { top = p.y + p.h - S - pad; left = p.x + pad + pos * alongX; }
+    elBall.style.left = Math.round(left) + 'px';
+    elBall.style.top = Math.round(top) + 'px';
+  }
+
+  // 拖动：直接跟手，超出视口时贴住
+  function setBallXY(x, y) {
+    const p = vp(), S = ballSize(), pad = 2;
+    const left = Math.min(Math.max(x, p.x + pad), p.x + p.w - S - pad);
+    const top = Math.min(Math.max(y, p.y + pad), p.y + p.h - S - pad);
+    elBall.style.left = Math.round(left) + 'px';
+    elBall.style.top = Math.round(top) + 'px';
+    return { left: left, top: top };
+  }
+
+  // 松手后吸附到最近的一条边
+  function snapBall(x, y) {
+    const p = vp(), S = ballSize();
+    const dl = x - p.x, dr = (p.x + p.w) - (x + S);
+    const dt = y - p.y, db = (p.y + p.h) - (y + S);
+    const m = Math.min(dl, dr, dt, db);
+    let edge, pos;
+    const alongY = Math.max(1, p.h - S);
+    const alongX = Math.max(1, p.w - S);
+    if (m === dl) { edge = 'left'; pos = (y - p.y) / alongY; }
+    else if (m === dr) { edge = 'right'; pos = (y - p.y) / alongY; }
+    else if (m === dt) { edge = 'top'; pos = (x - p.x) / alongX; }
+    else { edge = 'bottom'; pos = (x - p.x) / alongX; }
+    cfg.ballPos = { edge: edge, pos: Math.min(1, Math.max(0, pos)) };
+    saveCfg();
+    if (elBall) {
+      elBall.style.transition = 'left .18s ease, top .18s ease';
+      placeBall();
+      setTimeout(function () { if (elBall) elBall.style.transition = ''; }, 240);
+    }
   }
 
   function toast(msg) {
@@ -1452,19 +1506,49 @@
   function bindUI() {
     const $ = function (id) { return shadow.getElementById(id); };
 
-    // 悬浮球：单击切换翻译，长按开抽屉
-    let pressTimer = 0, longPressed = false;
-    elBall.addEventListener('pointerdown', function () {
-      longPressed = false;
-      pressTimer = setTimeout(function () { longPressed = true; openSheet(); }, 550);
+    // 悬浮球：单击切换翻译，长按开抽屉，拖动后自动吸附到最近的边
+    let drag = null;
+    elBall.addEventListener('pointerdown', function (e) {
+      drag = {
+        sx: e.clientX, sy: e.clientY,
+        ox: parseFloat(elBall.style.left) || 0,
+        oy: parseFloat(elBall.style.top) || 0,
+        moved: false, long: false, timer: 0, lastX: 0, lastY: 0
+      };
+      drag.timer = setTimeout(function () {
+        if (drag && !drag.moved) { drag.long = true; openSheet(); }
+      }, 550);
+      try { elBall.setPointerCapture(e.pointerId); } catch (err) {}
+    });
+    elBall.addEventListener('pointermove', function (e) {
+      if (!drag || drag.long) return;
+      const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+      if (!drag.moved) {
+        if (Math.sqrt(dx * dx + dy * dy) < 8) return;
+        drag.moved = true;
+        clearTimeout(drag.timer);
+        elBall.style.transition = '';
+        elBall.classList.add('drag');
+      }
+      drag.lastX = drag.ox + dx;
+      drag.lastY = drag.oy + dy;
+      const q = setBallXY(drag.lastX, drag.lastY);
+      drag.lastX = q.left; drag.lastY = q.top;
     });
     elBall.addEventListener('pointerup', function () {
-      clearTimeout(pressTimer);
-      if (longPressed) return;
+      if (!drag) return;
+      const d = drag; drag = null;
+      clearTimeout(d.timer);
+      elBall.classList.remove('drag');
+      if (d.moved) { snapBall(d.lastX, d.lastY); return; }
+      if (d.long) return;
       if (state.running) stopPageTranslate(); else startPageTranslate();
       if (sheetOpen()) syncSheet();
     });
-    elBall.addEventListener('pointercancel', function () { clearTimeout(pressTimer); });
+    elBall.addEventListener('pointercancel', function () {
+      if (drag) { clearTimeout(drag.timer); drag = null; }
+      elBall.classList.remove('drag');
+    });
 
     elMask.addEventListener('click', closeSheet);
 
@@ -1665,6 +1749,16 @@
     $('clearCache').addEventListener('click', function () {
       cache = {}; cacheDirty = true; flushCache();
       toast('缓存已清空'); syncPanel(); syncSheet();
+    });
+    $('resetBall').addEventListener('click', function () {
+      cfg.ballPos = { edge: 'right', pos: 0.72 };
+      saveCfg();
+      if (elBall) {
+        elBall.style.transition = 'left .18s ease, top .18s ease';
+        placeBall();
+        setTimeout(function () { if (elBall) elBall.style.transition = ''; }, 240);
+      }
+      toast('悬浮球位置已重置');
     });
     $('hideBall').addEventListener('click', function () {
       cfg.ball = false; saveCfg();
