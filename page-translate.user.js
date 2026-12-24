@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         网页翻译（双语对照 · 滚到哪翻到哪）
 // @namespace    https://eta.local/page-translate
-// @version      1.4.1
+// @version      1.4.2
 // @description  整页懒加载双语翻译 + 动态菜单跟随 + 划词即译，支持 Google / 微软 / 自填 LLM 三种后端，可切换仅显示译文，自动检测页面语言触发自动翻译，桌面模式可用｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        *://*/*
@@ -78,7 +78,7 @@
     displayMode: 'below',      // below（段落下方）| inline（行内追加）| only（仅译文）
     llm: { preset: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', key: '', model: 'deepseek-flash' },
     ball: true,
-    ballPos: { edge: 'right', pos: 0.72 },   // 悬浮球吸附边与沿边位置（0-1）
+    ballPos: { edge: 'right', pos: 0.55 },   // 悬浮球吸附边与沿边位置（0-1）
     selOn: true,               // 划词翻译开关
     autoOn: true,              // 自动翻译：页面语言 ≠ 目标语言时自动开始
     autoSites: [],             // 强制自动翻译的站点
@@ -123,10 +123,12 @@
     const pre = LLM_PRESETS[c.llm.preset];
     if (pre && pre.baseUrl && !c.llm.baseUrl) c.llm.baseUrl = pre.baseUrl;
     if (pre && pre.model && !c.llm.model) c.llm.model = pre.model;
-    if (!c.ballPos || typeof c.ballPos !== 'object') c.ballPos = { edge: 'right', pos: 0.72 };
+    if (!c.ballPos || typeof c.ballPos !== 'object') c.ballPos = { edge: 'right', pos: 0.55 };
     if (['left', 'right', 'top', 'bottom'].indexOf(c.ballPos.edge) < 0) c.ballPos.edge = 'right';
     c.ballPos.pos = Math.min(1, Math.max(0, Number(c.ballPos.pos)));
-    if (isNaN(c.ballPos.pos)) c.ballPos.pos = 0.72;
+    if (isNaN(c.ballPos.pos)) c.ballPos.pos = 0.55;
+    // 老默认值（右下 0.72）会让开 H5 视频工具箱的悬浮球，统一挪到 0.55
+    if (c.ballPos.edge === 'right' && Math.abs(c.ballPos.pos - 0.72) < 0.005) c.ballPos.pos = 0.55;
     if (!Array.isArray(c.autoSites)) c.autoSites = [];
     if (!Array.isArray(c.neverSites)) c.neverSites = [];
     c.autoSites = c.autoSites.map(normHost).filter(Boolean);
@@ -1183,7 +1185,7 @@
   function placeBall() {
     if (!elBall) return;
     const p = vp(), S = ballSize(), pad = 4;
-    const bp = cfg.ballPos || { edge: 'right', pos: 0.72 };
+    const bp = cfg.ballPos || { edge: 'right', pos: 0.55 };
     const pos = Math.min(1, Math.max(0, Number(bp.pos) || 0));
     const alongY = Math.max(0, p.h - S - pad * 2);
     const alongX = Math.max(0, p.w - S - pad * 2);
@@ -1751,7 +1753,7 @@
       toast('缓存已清空'); syncPanel(); syncSheet();
     });
     $('resetBall').addEventListener('click', function () {
-      cfg.ballPos = { edge: 'right', pos: 0.72 };
+      cfg.ballPos = { edge: 'right', pos: 0.55 };
       saveCfg();
       if (elBall) {
         elBall.style.transition = 'left .18s ease, top .18s ease';
