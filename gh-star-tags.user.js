@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         GitHub 星标分类（标签管理）
 // @namespace    https://eta.local/gh-star-tags
-// @version      2.6.2
-// @description  给 GitHub 星标仓库打标签分类；左侧垂直标签树（内联排序/反转、展开记忆）、常用入口（星标/复刻/我的仓库/开发者设置）、深浅色自适应、坚果云 WebDAV 同步｜AI 生成的自用脚本
+// @version      2.7.0
+// @description  给 GitHub 星标仓库打标签分类；左侧垂直标签树（内联排序/反转、展开记忆）、常用入口（星标/复刻/我的仓库/开发者设置）、仓库页星标旁「▾ 加入列表」恢复 GitHub 移动端被移除的 Star Lists 入口、深浅色自适应、坚果云 WebDAV 同步｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        https://github.com/*
 // @grant        GM_getValue
@@ -1001,6 +1001,348 @@
     btn.setAttribute('data-repo', repo);
     refreshRepoButtons();
   }
+
+  // ---------- 星标旁「加入列表」▾ 按钮（恢复 GitHub 移动端被移除的 Star Lists 入口） ----------
+  // 思路参考 otnc/restore-github-starlist (MIT)：读 GitHub 自己的 /{owner}/{repo}/lists 片段，
+  // 用同一套表单 POST 保存，全程同源请求，不需要 token。
+  var AL_BTN = 'ghst-addlist-btn';
+  var AL_PANEL = 'ghst-addlist-panel';
+  var AL_CARET = '<svg aria-hidden="true" height="16" viewBox="0 0 16 16" width="16" fill="currentColor" style="display:block"><path d="m4.427 7.427 3.396 3.396a.25.25 0 0 0 .354 0l3.396-3.396A.25.25 0 0 0 11.396 7H4.604a.25.25 0 0 0-.177.427Z"></path></svg>';
+  var AL_STAR_FILL = 'M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.751.751 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Z';
+  var AL_STAR_GOLD = '#e3b341';
+
+  function alDark() {
+    var attr = document.documentElement.getAttribute('data-color-mode');
+    if (attr === 'dark') return true;
+    if (attr === 'light') return false;
+    return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  }
+
+  function alFindStar() {
+    var byLabel = document.querySelectorAll('button[aria-label^="Star "], button[aria-label^="Unstar "]');
+    if (byLabel.length) return byLabel[0];
+    var form = document.querySelector('form[action$="/star"]');
+    if (form) return form.querySelector('button') || form;
+    var cands = document.querySelectorAll('button, summary');
+    for (var i = 0; i < cands.length; i++) {
+      var label = cands[i].getAttribute('aria-label') || '';
+      if (/^(Un)?[Ss]tar\b/.test(label)) return cands[i];
+    }
+    return null;
+  }
+
+  function alClose() {
+    var p = document.getElementById(AL_PANEL);
+    if (p) p.remove();
+    document.removeEventListener('click', alOutside, true);
+  }
+
+  function alOutside(e) {
+    var p = document.getElementById(AL_PANEL);
+    var b = document.getElementById(AL_BTN);
+    if (p && !p.contains(e.target) && b && !b.contains(e.target)) alClose();
+  }
+
+  function alEl(tag, text) {
+    var n = document.createElement(tag);
+    if (text != null) n.textContent = text;
+    return n;
+  }
+
+  function alShowPanel(anchor, repo) {
+    alClose();
+    var dark = alDark();
+    var p = alEl('div');
+    p.id = AL_PANEL;
+    p.style.cssText = [
+      'position:fixed', 'left:12px', 'right:12px', 'z-index:2147483646',
+      'max-height:60vh', 'overflow:auto', 'padding:8px 12px',
+      'background:' + (dark ? '#161b22' : '#fff'),
+      'color:' + (dark ? '#e6edf3' : '#1f2328'),
+      'border:1px solid ' + (dark ? '#30363d' : '#d1d9e0'),
+      'border-radius:12px', 'box-shadow:0 8px 24px rgba(1,4,9,.35)',
+      'font-size:14px', '-webkit-overflow-scrolling:touch', 'pointer-events:auto'
+    ].join(';');
+    var rect = anchor.getBoundingClientRect();
+    var top = rect.top > window.innerHeight * 0.6 ? Math.max(8, rect.top - 320) : rect.bottom + 8;
+    p.style.top = Math.min(top, window.innerHeight - 160) + 'px';
+    p.appendChild(alEl('div', '正在读取列表…'));
+    document.body.appendChild(p);
+    document.addEventListener('click', alOutside, true);
+    alLoad(p, repo);
+  }
+
+  function alParse(html) {
+    var doc = new DOMParser().parseFromString(html, 'text/html');
+    var root = doc.querySelector('.js-user-list-menu-content-root') || doc;
+    var form = null;
+    var forms = doc.querySelectorAll('form');
+    for (var i = 0; i < forms.length; i++) {
+      if ((forms[i].getAttribute('action') || '').indexOf('/lists') !== -1) { form = forms[i]; break; }
+    }
+    var scope = form || root;
+
+    var hidden = [], csrf = null;
+    doc.querySelectorAll('input[type="hidden"]').forEach(function (input) {
+      var pair = { name: input.name || '', value: input.value, csrf: input.getAttribute('data-csrf') === 'true' };
+      hidden.push(pair);
+      if (pair.csrf) csrf = pair;
+    });
+
+    var items = [];
+    var checks = scope.querySelectorAll('input[type="checkbox"]');
+    if (checks.length) {
+      checks.forEach(function (input) {
+        var label = input.closest('label');
+        items.push({
+          value: input.value, checked: input.checked,
+          label: label ? label.textContent.replace(/\s+/g, ' ').trim() : String(input.value)
+        });
+      });
+    } else {
+      scope.querySelectorAll('[role="option"]').forEach(function (node) {
+        var on = node.getAttribute('aria-selected') === 'true' ||
+          node.getAttribute('aria-checked') === 'true' ||
+          node.getAttribute('data-selected') === 'true';
+        items.push({
+          value: node.getAttribute('value') || node.getAttribute('data-value') || node.getAttribute('data-list-id') || '',
+          checked: on,
+          label: node.textContent.replace(/\s+/g, ' ').trim()
+        });
+      });
+    }
+
+    return {
+      hidden: hidden, csrf: csrf, items: items,
+      batchUrl: root.getAttribute && root.getAttribute('data-batch-update-url'),
+      formAction: form && form.getAttribute('action')
+    };
+  }
+
+  function alLoad(p, repo) {
+    fetch('/' + repo + '/lists', {
+      credentials: 'same-origin',
+      headers: { 'Accept': 'text/html', 'X-Requested-With': 'XMLHttpRequest' }
+    }).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.text();
+    }).then(function (html) {
+      alRender(p, repo, alParse(html));
+    }).catch(function (err) {
+      p.textContent = '';
+      p.appendChild(alEl('div', '读取列表失败（' + err.message + '）'));
+      var a = alEl('a', '去星标页管理列表');
+      a.href = 'https://github.com/stars';
+      a.style.cssText = 'display:inline-block;margin-top:8px;color:#4493f8';
+      p.appendChild(a);
+    });
+  }
+
+  function alRender(p, repo, parsed) {
+    p.textContent = '';
+    var dark = alDark();
+    var title = alEl('div', '加入列表');
+    title.style.cssText = 'font-weight:600;padding:6px 0 2px';
+    p.appendChild(title);
+
+    if (!parsed.items.length) p.appendChild(alEl('div', '还没有任何列表。'));
+
+    var status = alEl('div', '');
+    status.style.cssText = 'margin-top:8px;min-height:1em;color:' + (dark ? '#9198a1' : '#59636e');
+
+    parsed.items.forEach(function (item) {
+      var row = alEl('label');
+      row.style.cssText = 'display:flex;align-items:center;gap:10px;padding:9px 2px;border-top:1px solid ' + (dark ? '#30363d' : '#e6e8ea');
+      var input = document.createElement('input');
+      input.type = 'checkbox';
+      input.checked = item.checked;
+      input.style.cssText = 'width:20px;height:20px;flex:none';
+      input.addEventListener('change', function () {
+        item.checked = input.checked;
+        alSave(repo, parsed, status);
+      });
+      row.appendChild(input);
+      row.appendChild(alEl('span', item.label));
+      p.appendChild(row);
+    });
+
+    p.appendChild(status);
+
+    var manage = alEl('a', '在星标页管理列表');
+    manage.href = 'https://github.com/stars';
+    manage.style.cssText = 'display:inline-block;margin:6px 0;color:#4493f8';
+    p.appendChild(manage);
+  }
+
+  function alBuildData(parsed, mode) {
+    var data = new FormData();
+    var csrf = parsed.csrf;
+    parsed.hidden.forEach(function (pair) {
+      if (!pair.name || pair.csrf) return;
+      if (pair.name === 'list_ids[]') return;
+      if (mode !== 'form' && pair.name === 'authenticity_token') return;
+      if (pair.name === 'user_list_menu_dirty') { data.append(pair.name, '1'); return; }
+      data.append(pair.name, pair.value);
+    });
+    if (mode === 'csrf-param' && csrf) data.append('authenticity_token', csrf.value);
+    parsed.items.forEach(function (item) {
+      if (item.checked && item.value) data.append('list_ids[]', item.value);
+    });
+    return data;
+  }
+
+  // 加入任何列表时 GitHub 会顺带 star；同步顶部 Star 按钮状态（只置为已星标，不反向取消）
+  function alSyncStar(parsed, starCount) {
+    if (!parsed.items.some(function (i) { return i.checked; })) return;
+    var sb = alFindStar();
+    if (!sb) return;
+    var label = sb.getAttribute('aria-label') || '';
+    if (/^Star /.test(label)) sb.setAttribute('aria-label', label.replace(/^Star /, 'Unstar '));
+    var svg = sb.querySelector('svg');
+    if (svg) {
+      var path = svg.querySelector('path');
+      if (path) path.setAttribute('d', AL_STAR_FILL);
+      svg.style.color = AL_STAR_GOLD;
+    }
+    sb.querySelectorAll('*').forEach(function (n) {
+      if (n.children.length === 0 && n.textContent.trim() === 'Star') n.textContent = 'Starred';
+    });
+    if (starCount) {
+      var scope = sb.closest('div') || document;
+      var link = scope.querySelector('a[href$="/stargazers"]');
+      if (link && /^[\d,.kKmM]+$/.test(link.textContent.trim())) link.textContent = starCount;
+    }
+  }
+
+  function alRefreshTokens(parsed, repo) {
+    fetch('/' + repo + '/lists', {
+      credentials: 'same-origin',
+      headers: { 'Accept': 'text/html', 'X-Requested-With': 'XMLHttpRequest' }
+    }).then(function (res) { return res.ok ? res.text() : null; }).then(function (html) {
+      if (!html) return;
+      var fresh = alParse(html);
+      parsed.hidden = fresh.hidden;
+      parsed.csrf = fresh.csrf;
+      parsed.batchUrl = fresh.batchUrl;
+      parsed.formAction = fresh.formAction;
+    }).catch(function () {});
+  }
+
+  function alSave(repo, parsed, status) {
+    var formUrl = parsed.formAction || ('/' + repo + '/lists');
+    var attempts = [{ url: formUrl, mode: 'form' }];
+    if (parsed.batchUrl) {
+      attempts.push({ url: parsed.batchUrl, mode: 'csrf-param' });
+      attempts.push({ url: parsed.batchUrl, mode: 'csrf-header' });
+    }
+    status.textContent = '保存中…';
+    var okBody = '';
+
+    function run(i) {
+      if (i >= attempts.length) return Promise.resolve(false);
+      var a = attempts[i];
+      var headers = { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' };
+      if (a.mode === 'csrf-header' && parsed.csrf) headers['X-CSRF-Token'] = parsed.csrf.value;
+      return fetch(a.url, {
+        method: 'POST', credentials: 'same-origin', headers: headers,
+        body: alBuildData(parsed, a.mode)
+      }).then(function (res) {
+        return res.text().then(function (body) {
+          if (res.ok) { okBody = body; return true; }
+          return run(i + 1);
+        });
+      }).catch(function () { return run(i + 1); });
+    }
+
+    run(0).then(function (saved) {
+      if (!saved) { status.textContent = '保存失败，再点一次列表重试。'; return; }
+      status.textContent = '已保存 ✓';
+      toast('星标列表已更新 ✓');
+      var count = null;
+      try { var j = JSON.parse(okBody); if (j && j.starCount) count = j.starCount; } catch (e) {}
+      alSyncStar(parsed, count);
+      alRefreshTokens(parsed, repo);
+    });
+  }
+
+  function alJoin(starBtn, btn) {
+    var parent = starBtn.parentNode;
+    if (parent && parent.nodeType === 1 && parent.children.length <= 3) {
+      parent.style.display = 'flex';
+      parent.style.flexDirection = 'row';
+      parent.style.alignItems = 'stretch';
+      parent.style.flexWrap = 'nowrap';
+    }
+    starBtn.style.borderTopRightRadius = '0';
+    starBtn.style.borderBottomRightRadius = '0';
+    starBtn.style.marginRight = '0';
+    btn.style.borderTopLeftRadius = '0';
+    btn.style.borderBottomLeftRadius = '0';
+    btn.style.marginLeft = '0';
+    btn.style.borderLeft = 'none';
+  }
+
+  function alTryInit() {
+    if (document.getElementById(AL_BTN)) return true;
+    // 已装过 restore-github-starlist 就不再插入，免得两个 ▽ 并排
+    if (document.getElementById('gh-add-to-list-btn')) return true;
+    var repo = currentRepo();
+    if (!repo) return false;
+    var starBtn = alFindStar();
+    if (!starBtn || !starBtn.parentNode) return false;
+
+    var btn = starBtn.cloneNode(false);
+    btn.removeAttribute('id');
+    btn.removeAttribute('data-testid');
+    btn.removeAttribute('aria-label');
+    btn.id = AL_BTN;
+    btn.type = 'button';
+    btn.title = '加入列表';
+    btn.setAttribute('aria-label', '加入列表');
+    btn.innerHTML = AL_CARET;
+    btn.style.paddingLeft = '6px';
+    btn.style.paddingRight = '6px';
+    btn.style.minWidth = '0';
+    btn.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (document.getElementById(AL_PANEL)) alClose();
+      else alShowPanel(btn, currentRepo() || repo);
+    });
+    starBtn.parentNode.insertBefore(btn, starBtn.nextSibling);
+    alJoin(starBtn, btn);
+    return true;
+  }
+
+  var alScheduled = false;
+  function alSchedule() {
+    if (alScheduled) return;
+    alScheduled = true;
+    setTimeout(function () {
+      alScheduled = false;
+      if (!alTryInit()) return;
+      var btn = document.getElementById(AL_BTN);
+      var starBtn = alFindStar();
+      if (btn && starBtn && starBtn.parentNode) {
+        if (btn.previousElementSibling !== starBtn) {
+          starBtn.parentNode.insertBefore(btn, starBtn.nextSibling);
+          alJoin(starBtn, btn);
+        } else {
+          var a = starBtn.getBoundingClientRect();
+          var b = btn.getBoundingClientRect();
+          if (Math.abs(a.top - b.top) > 4) alJoin(starBtn, btn);
+        }
+      }
+    }, 300);
+  }
+
+  (function () {
+    alTryInit();
+    var obs = new MutationObserver(alSchedule);
+    if (document.documentElement) obs.observe(document.documentElement, { childList: true, subtree: true });
+    document.addEventListener('turbo:load', alTryInit);
+    document.addEventListener('turbo:render', alTryInit);
+  })();
 
   // ---------- 悬浮入口 ----------
   function applyUi() {
