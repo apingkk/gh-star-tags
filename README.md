@@ -4,7 +4,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-四个针对手机浏览器的 Violentmonkey / Tampermonkey 脚本（外加已迁出的 H5 视频工具箱，见文末）：
+五个针对手机浏览器的 Violentmonkey / Tampermonkey 脚本（外加已迁出的 H5 视频工具箱，见文末）：
 
 | 脚本 | 安装 | 作用 |
 | --- | :---: | --- |
@@ -13,6 +13,7 @@
 | **必应：点结果直达网页** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/bing-skip-app-dialog.user.js) | 跳过「继续…/打开必应应用」弹窗，点搜索结果直接进网页 |
 | **网页剪贴板写入拦截** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/clip-guard.user.js) | 拦掉网页往系统剪贴板静默塞推广口令，黑白名单可切换、可导入导出 |
 | **网页翻译（双语对照）** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/page-translate.user.js) | 滚到哪翻到哪的整页双语翻译，动态菜单跟随翻译，划词即译，可选 Google / 微软 / 自填 LLM |
+| **纯文本网址自动转链接** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/linkify-text-urls.user.js) | 把页面里裸露的网址变成可点链接，中文标点处自动截断 |
 
 > 点击「📥 点击安装」会打开脚本源码文件；如果装了 Violentmonkey / Tampermonkey，页面会直接弹出安装确认。
 > 没装的话先装脚本管理器：[Violentmonkey](https://violentmonkey.github.io/) · [Tampermonkey](https://www.tampermonkey.net/)
@@ -306,6 +307,40 @@ Google 和微软是免密钥公共接口，有失效风险；长期稳定建议�
 ---
 
 <details open>
+<summary><strong>五、纯文本网址自动转可点击链接</strong></summary>
+
+<details open>
+<summary><strong>功能</strong></summary>
+
+扫描页面里的纯文本网址，把它们变成可点击的链接；中文正文里的裸链接也能正确截断。
+
+- 识别 `http(s)://`、`www.` 开头的裸网址，生成 `target=_blank` + `rel=noopener` 的链接
+- 遇到中文标点（`，。、；：？！` 等）、破折号自动截断，不会把后面的注释文字带进链接
+- 跳过 `A` / `SCRIPT` / `STYLE` / `CODE` / `PRE` / `INPUT` / `TEXTAREA` / `SELECT` / `BUTTON` 以及译文块（`.pt-trans`、`.pt-orig`、`[translate="no"]`）
+- `MutationObserver` 跟随新插入的节点，动态加载的内容同样生效
+
+</details>
+
+<details open>
+<summary><strong>安装</strong></summary>
+
+- 点这里安装 → **[📥 安装 纯文本网址转链接脚本](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/linkify-text-urls.user.js)**
+
+</details>
+
+<details open>
+<summary><strong>已知限制</strong></summary>
+
+- 只处理文本节点，`canvas` / 图片里的链接不处理
+- 若页面自己也做链接化（或已有脚本改过同一段文本），以最后插入的为准
+
+</details>
+
+</details>
+
+---
+
+<details open>
 <summary><strong>更新说明</strong></summary>
 
 每个版本的改动都记录在 [Releases](https://github.com/Apingkk/gh-star-tags/releases) 页面（含更新日志与可下载的 `.user.js` 附件），本 README 只描述当前功能，不再逐条罗列更新。
@@ -320,6 +355,7 @@ gh-star-tags.user.js              GitHub 星标分类（标签管理）
 bing-skip-app-dialog.user.js      必应：点结果直达网页
 clip-guard.user.js                网页剪贴板写入拦截
 page-translate.user.js            网页翻译（双语对照）
+linkify-text-urls.user.js         纯文本网址自动转链接
 README.md
 LICENSE
 ```
