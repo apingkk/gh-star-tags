@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GitHub 星标分类（标签管理）
 // @namespace    https://eta.local/gh-star-tags
-// @version      2.8.0
+// @version      3.0.0
 // @description  给 GitHub 星标仓库打标签分类；左侧垂直标签树（内联排序/反转、展开记忆）、常用入口（星标/复刻/我的仓库/开发者设置）、仓库页星标旁「▾ 加入列表」恢复 GitHub 移动端被移除的 Star Lists 入口、深浅色自适应、坚果云 WebDAV 同步｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        https://github.com/*
@@ -1002,21 +1002,12 @@
     refreshRepoButtons();
   }
 
-  // ---------- 星标旁「加入列表」(恢复 GitHub 移动端被移除的 Star Lists 入口) ----------
-  // 方案：完全不动 GitHub 自己的按钮和布局，只额外挂一个 position:fixed 的小胶囊
-  // （「星标 89.0k」+ ▾），贴在 Star 按钮下方。这样 React 重渲染、GitHub 的 CSS
-  // 都影响不到它。列表数据取自 GitHub 自己的 /{owner}/{repo}/lists 片段，
-  // 保存沿用同一套表单 POST，同源请求，不需要 token。
-  var AL_WRAP = 'ghst-al-wrap';
-  var AL_PANEL = 'ghst-al-panel';
-  var AL_CARET = '<svg aria-hidden="true" width="12" height="12" viewBox="0 0 16 16" fill="currentColor" style="display:block"><path d="m4.427 7.427 3.396 3.396a.25.25 0 0 0 .354 0l3.396-3.396A.25.25 0 0 0 11.396 7H4.604a.25.25 0 0 0-.177.427Z"></path></svg>';
-
-  function alDark() {
-    var attr = document.documentElement.getAttribute('data-color-mode');
-    if (attr === 'dark') return true;
-    if (attr === 'light') return false;
-    return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-  }
+  // ---------- 星标旁「加入列表」▾ 按钮（恢复 GitHub 移动端被移除的 Star Lists 入口） ----------
+  // 参考 otnc/restore-github-starlist (MIT)：读 GitHub 自己的 /{owner}/{repo}/lists 片段，
+  // 用同一套表单 POST 保存，全程同源请求，不需要 token。
+  var AL_BTN = 'ghst-addlist-btn';
+  var AL_PANEL = 'ghst-addlist-panel';
+  var AL_CARET = '<svg aria-hidden="true" height="16" viewBox="0 0 16 16" width="16" fill="currentColor" style="display:block"><path d="m4.427 7.427 3.396 3.396a.25.25 0 0 0 .354 0l3.396-3.396A.25.25 0 0 0 11.396 7H4.604a.25.25 0 0 0-.177.427Z"></path></svg>';
 
   function alFindStar() {
     var byLabel = document.querySelectorAll('button[aria-label^="Star "], button[aria-label^="Unstar "]');
@@ -1031,44 +1022,6 @@
     return null;
   }
 
-  // 原生是否已经把星标数量显示在按钮里（宽屏有「Star 13.9k」，竖屏只有图标）
-  function alHasNativeCaret(starBtn) {
-    var txt = (starBtn.innerText || '').replace(/\s+/g, '');
-    return /\d/.test(txt);
-  }
-
-  function alStarCount() {
-    var links = document.querySelectorAll('a[href$="/stargazers"]');
-    for (var i = 0; i < links.length; i++) {
-      var m = (links[i].textContent || '').match(/\d[\d.,]*\s*[kKmM]?/);
-      if (m) return m[0].replace(/\s+/g, '');
-    }
-    return '';
-  }
-
-  function alEnsureStyle() {
-    if (document.getElementById('ghst-al-style')) return;
-    var st = document.createElement('style');
-    st.id = 'ghst-al-style';
-    st.textContent = [
-      '#ghst-al-wrap{position:fixed;z-index:2147483002;display:flex;align-items:stretch;pointer-events:auto;',
-      'font:600 12px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;box-shadow:0 1px 3px rgba(0,0,0,.12)}',
-      '#ghst-al-wrap .ghst-al-cnt{display:flex;align-items:center;padding:0 9px;height:30px;',
-      'border:1px solid #d0d7de;border-right:0;border-radius:6px 0 0 6px;background:#f6f8fa;color:#1f2328;',
-      'white-space:nowrap;cursor:pointer;user-select:none}',
-      '#ghst-al-wrap .ghst-al-cnt.on{color:#9a6700}',
-      '#ghst-al-wrap #ghst-addlist-btn{display:flex;align-items:center;justify-content:center;width:26px;height:30px;',
-      'margin:0;padding:0;min-width:0;box-sizing:border-box;border:1px solid #d0d7de;border-radius:0 6px 6px 0;',
-      'background:#f6f8fa;color:#1f2328;cursor:pointer;line-height:1}',
-      '#ghst-al-wrap .ghst-al-cnt:hover,#ghst-al-wrap #ghst-addlist-btn:hover{background:#eaeef2}',
-      '@media (prefers-color-scheme: dark){',
-      '#ghst-al-wrap .ghst-al-cnt,#ghst-al-wrap #ghst-addlist-btn{background:#21262d;border-color:#30363d;color:#e6edf3}',
-      '#ghst-al-wrap .ghst-al-cnt.on{color:#e3b341}',
-      '#ghst-al-wrap .ghst-al-cnt:hover,#ghst-al-wrap #ghst-addlist-btn:hover{background:#30363d}}'
-    ].join('');
-    (document.head || document.documentElement).appendChild(st);
-  }
-
   function alClose() {
     var p = document.getElementById(AL_PANEL);
     if (p) p.remove();
@@ -1077,14 +1030,21 @@
 
   function alOutside(e) {
     var p = document.getElementById(AL_PANEL);
-    var w = document.getElementById(AL_WRAP);
-    if (p && !p.contains(e.target) && w && !w.contains(e.target)) alClose();
+    var b = document.getElementById(AL_BTN);
+    if (p && !p.contains(e.target) && b && !b.contains(e.target)) alClose();
   }
 
   function alEl(tag, text) {
     var n = document.createElement(tag);
     if (text != null) n.textContent = text;
     return n;
+  }
+
+  function alDark() {
+    var attr = document.documentElement.getAttribute('data-color-mode');
+    if (attr === 'dark') return true;
+    if (attr === 'light') return false;
+    return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
   }
 
   function alShowPanel(anchor, repo) {
@@ -1269,82 +1229,48 @@
       if (!saved) { status.textContent = '保存失败，再点一次列表重试。'; return; }
       status.textContent = '已保存 ✓';
       toast('星标列表已更新 ✓');
-      var w = document.getElementById(AL_WRAP);
-      var cnt = w && w.querySelector('.ghst-al-cnt');
-      var anyOn = parsed.items.some(function (i) { return i.checked; });
-      if (cnt) cnt.setAttribute('data-on', anyOn ? '1' : '0');
-      alRefreshLabel();
       alRefreshTokens(parsed, repo);
     });
   }
 
-  function alRefreshLabel() {
-    var wrap = document.getElementById(AL_WRAP);
-    var cnt = wrap && wrap.querySelector('.ghst-al-cnt');
-    if (!cnt) return;
-    var count = alStarCount();
-    var sb = alFindStar();
-    var sbLabel = sb ? (sb.getAttribute('aria-label') || '') : '';
-    var on = cnt.getAttribute('data-on') === '1' || /^Unstar/i.test(sbLabel);
-    var text = on ? '★ 已星标' : ('☆ 星标 ' + (count || ''));
-    text = text.replace(/\s+$/, '');
-    if (cnt.textContent !== text) cnt.textContent = text;
-    cnt.classList.toggle('on', on);
-  }
-
-  function alPlace() {
-    var sb = alFindStar();
-    var wrap = document.getElementById(AL_WRAP);
-    if (!sb || !wrap) return;
-    var r = sb.getBoundingClientRect();
-    var w = wrap.offsetWidth || 110, h = wrap.offsetHeight || 30;
-    var vw = window.innerWidth, vh = window.innerHeight;
-    // 按钮滚出屏幕时一起隐藏
-    if (r.bottom < 0 || r.top > vh) { wrap.style.display = 'none'; return; }
-    wrap.style.display = '';
-    var left = Math.min(Math.max(4, r.left), vw - w - 4);
-    var top = r.bottom + 6;
-    if (top + h > vh - 4) top = Math.max(4, r.top - h - 6);
-    wrap.style.left = Math.round(left) + 'px';
-    wrap.style.top = Math.round(top) + 'px';
-  }
-
-  function alCleanup() {
-    var w = document.getElementById(AL_WRAP);
-    if (w) w.remove();
-    alClose();
+  // 只做圆角拼接，不改父容器布局，避免把原生按钮挤变形
+  function alJoin(starBtn, btn) {
+    starBtn.style.borderTopRightRadius = '0';
+    starBtn.style.borderBottomRightRadius = '0';
+    starBtn.style.marginRight = '0';
+    btn.style.borderTopLeftRadius = '0';
+    btn.style.borderBottomLeftRadius = '0';
+    btn.style.marginLeft = '0';
+    btn.style.borderLeft = 'none';
   }
 
   function alTryInit() {
-    // 已装过 restore-github-starlist 就不重复
-    if (document.getElementById('gh-add-to-list-btn')) { alCleanup(); return true; }
+    if (document.getElementById(AL_BTN)) return true;
     var repo = currentRepo();
-    if (!repo) { alCleanup(); return false; }
+    if (!repo) return false;
     var starBtn = alFindStar();
     if (!starBtn || !starBtn.parentNode) return false;
-    // 宽屏原生已把「Star + 数量」显示出来 → 不注入
-    if (alHasNativeCaret(starBtn)) { alCleanup(); return true; }
 
-    alEnsureStyle();
-    var wrap = document.getElementById(AL_WRAP);
-    if (!wrap) {
-      wrap = document.createElement('div');
-      wrap.id = AL_WRAP;
-      wrap.innerHTML = '<span class="ghst-al-cnt">☆ 星标</span>' +
-        '<button id="ghst-addlist-btn" type="button" title="加入列表" aria-label="加入列表">' + AL_CARET + '</button>';
-      document.body.appendChild(wrap);
-
-      function toggle(e) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (document.getElementById(AL_PANEL)) alClose();
-        else alShowPanel(wrap, currentRepo() || repo);
-      }
-      wrap.querySelector('.ghst-al-cnt').addEventListener('click', toggle);
-      wrap.querySelector('#ghst-addlist-btn').addEventListener('click', toggle);
-    }
-    alRefreshLabel();
-    alPlace();
+    var btn = starBtn.cloneNode(false);
+    btn.removeAttribute('id');
+    btn.removeAttribute('data-testid');
+    btn.removeAttribute('aria-label');
+    btn.id = AL_BTN;
+    btn.type = 'button';
+    btn.title = '加入列表';
+    btn.setAttribute('aria-label', '加入列表');
+    btn.innerHTML = AL_CARET;
+    btn.style.paddingLeft = '6px';
+    btn.style.paddingRight = '6px';
+    btn.style.minWidth = '0';
+    btn.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (document.getElementById(AL_PANEL)) alClose();
+      else alShowPanel(btn, currentRepo() || repo);
+    });
+    starBtn.parentNode.insertBefore(btn, starBtn.nextSibling);
+    alJoin(starBtn, btn);
     return true;
   }
 
@@ -1355,20 +1281,21 @@
     setTimeout(function () {
       alScheduled = false;
       if (!alTryInit()) return;
-      alRefreshLabel();
-      alPlace();
-    }, 250);
+      var btn = document.getElementById(AL_BTN);
+      var starBtn = alFindStar();
+      if (btn && starBtn && starBtn.parentNode && btn.previousElementSibling !== starBtn) {
+        starBtn.parentNode.insertBefore(btn, starBtn.nextSibling);
+        alJoin(starBtn, btn);
+      }
+    }, 300);
   }
 
   (function () {
     alTryInit();
     var obs = new MutationObserver(alSchedule);
     if (document.documentElement) obs.observe(document.documentElement, { childList: true, subtree: true });
-    document.addEventListener('turbo:load', alSchedule);
-    document.addEventListener('turbo:render', alSchedule);
-    window.addEventListener('resize', alSchedule);
-    window.addEventListener('orientationchange', alSchedule);
-    window.addEventListener('scroll', alPlace, true);
+    document.addEventListener('turbo:load', alTryInit);
+    document.addEventListener('turbo:render', alTryInit);
   })();
 
   // ---------- 悬浮入口 ----------
