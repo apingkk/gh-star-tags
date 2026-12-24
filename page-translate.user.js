@@ -1,0 +1,923 @@
+// ==UserScript==
+// @name         网页翻译（双语对照 · 滚到哪翻到哪）
+// @namespace    https://eta.local/page-translate
+// @version      1.0.0
+// @description  整页懒加载双语翻译 + 动态菜单跟随 + 划词即译，支持 Google / 微软 / 自填 LLM 三种后端，桌面模式可用｜AI 生成的自用脚本
+// @author       Eta (AI 生成)
+// @match        *://*/*
+// @run-at       document-end
+// @noframes
+// @grant        GM_xmlhttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_registerMenuCommand
+// @grant        GM_addStyle
+// @connect      *
+// @license      MIT
+// @homepageURL  https://github.com/Apingkk/gh-star-tags
+// @supportURL   https://github.com/Apingkk/gh-star-tags/issues
+// ==/UserScript==
+
+(function () {
+  'use strict';
+  if (window.top !== window.self) return;
+  if (!document.body) return;
+
+  /* ============================================================
+   * 0. 脚本管理器适配层（Tampermonkey / Violentmonkey 通用）
+   * ============================================================ */
+  const HANDLER = (typeof GM_info !== 'undefined' && GM_info && GM_info.scriptHandler) || 'unknown';
+  const IS_VM = /violentmonkey/i.test(HANDLER);
+  const IS_TM = /tampermonkey/i.test(HANDLER);
+  const XHR = (typeof GM_xmlhttpRequest === 'function')
+    ? GM_xmlhttpRequest
+    : (typeof GM === 'object' && GM && typeof GM.xmlHttpRequest === 'function' ? GM.xmlHttpRequest : null);
+
+  function gmRequest(opt) {
+    return new Promise(function (resolve, reject) {
+      if (!XHR) { reject(new Error('当前脚本管理器没有 GM_xmlhttpRequest')); return; }
+      let done = false;
+      const fin = function (fn, v) { if (!done) { done = true; fn(v); } };
+      try {
+        XHR({
+          method: opt.method || 'GET',
+          url: opt.url,
+          headers: opt.headers || {},
+          data: opt.data,
+          timeout: opt.timeout || 20000,
+          onload: function (r) { fin(resolve, { status: r.status, text: r.responseText || '' }); },
+          onerror: function () { fin(reject, new Error('网络错误')); },
+          ontimeout: function () { fin(reject, new Error('请求超时')); },
+          onabort: function () { fin(reject, new Error('请求中止')); }
+        });
+      } catch (e) { fin(reject, e); }
+    });
+  }
+
+  function gmGet(k, d) {
+    try { if (typeof GM_getValue === 'function') return GM_getValue(k, d); } catch (e) {}
+    return d;
+  }
+  function gmSet(k, v) {
+    try { if (typeof GM_setValue === 'function') { GM_setValue(k, v); return; } } catch (e) {}
+  }
+  function addPageStyle(css) {
+    if (typeof GM_addStyle === 'function') { try { GM_addStyle(css); return; } catch (e) {} }
+    const s = document.createElement('style');
+    s.textContent = css;
+    (document.head || document.documentElement).appendChild(s);
+  }
+
+  /* ============================================================
+   * 1. 配置
+   * ============================================================ */
+  const CFG_KEY = 'pt_cfg_v1';
+  const DEFAULTS = {
+    engine: 'google',          // google | microsoft | llm
+    targetLang: 'zh-Hans',
+    displayMode: 'below',      // below（段落下方）| inline（行内追加）
+    llm: { baseUrl: 'https://api.deepseek.com/v1', key: '', model: 'deepseek-chat' },
+    ball: true
+  };
+
+  const LANGS = {
+    'zh-Hans': { name: '简体中文', google: 'zh-CN', ms: 'zh-Hans', llm: '简体中文' },
+    'zh-Hant': { name: '繁體中文', google: 'zh-TW', ms: 'zh-Hant', llm: '繁體中文' },
+    'en':      { name: 'English', google: 'en',    ms: 'en',  llm: 'English' },
+    'ja':      { name: '日本語',   google: 'ja',    ms: 'ja',  llm: '日本語' },
+    'ko':      { name: '한국어',   google: 'ko',    ms: 'ko', llm: '한국어' },
+    'ru':      { name: 'Русский', google: 'ru',    ms: 'ru',  llm: 'Русский' },
+    'fr':      { name: 'Français', google: 'fr',   ms: 'fr', llm: 'Français' },
+    'de':      { name: 'Deutsch',  google: 'de',   ms: 'de',  llm: 'Deutsch' },
+    'es':      { name: 'Español',  google: 'es',   ms: 'es', llm: 'Español' }
+  };
+
+  function loadCfg() {
+    const raw = gmGet(CFG_KEY, {}) || {};
+    const c = Object.assign({}, DEFAULTS, raw);
+    c.llm = Object.assign({}, DEFAULTS.llm, raw.llm || {});
+    if (!LANGS[c.targetLang]) c.targetLang = 'zh-Hans';
+    if (['google', 'microsoft', 'llm'].indexOf(c.engine) < 0) c.engine = 'google';
+    return c;
+  }
+  function saveCfg() { gmSet(CFG_KEY, cfg); }
+  let cfg = loadCfg();
+
+  /* ============================================================
+   * 2. 缓存（FNV-1a 哈希 + 条数上限）
+   * ============================================================ */
+  const CACHE_KEY = 'pt_cache_v1';
+  const CACHE_MAX = 600;
+  let cache = gmGet(CACHE_KEY, {});
+  if (!cache || typeof cache !== 'object') cache = {};
+  let cacheDirty = false;
+  let cacheTimer = 0;
+
+  function hashStr(s) {
+    let h1 = 0x811c9dc5, h2 = 0x9e3779b1;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 16777619) >>> 0;
+      h2 = Math.imul(h2 + c * (i + 1), 2246822519) >>> 0;
+    }
+    return h1.toString(36) + h2.toString(36) + s.length.toString(36);
+  }
+  function ckey(engine, to, text) { return hashStr(engine + '|' + to + '|' + text); }
+
+  function cacheSet(k, v) {
+    cache[k] = v;
+    cacheDirty = true;
+    if (!cacheTimer) cacheTimer = setTimeout(flushCache, 2000);
+  }
+  function flushCache() {
+    cacheTimer = 0;
+    if (!cacheDirty) return;
+    cacheDirty = false;
+    const keys = Object.keys(cache);
+    if (keys.length > CACHE_MAX) {
+      const drop = keys.length - CACHE_MAX;
+      for (let i = 0; i < drop; i++) delete cache[keys[i]];
+    }
+    gmSet(CACHE_KEY, cache);
+  }
+
+  /* ============================================================
+   * 3. 翻译引擎
+   * ============================================================ */
+  function pool(items, limit, worker) {
+    const results = new Array(items.length);
+    let i = 0, active = 0, failed = false;
+    return new Promise(function (resolve, reject) {
+      function next() {
+        if (failed) return;
+        if (i >= items.length && active === 0) { resolve(results); return; }
+        while (active < limit && i < items.length) {
+          const idx = i++;
+          active++;
+          Promise.resolve(worker(items[idx], idx)).then(function (v) {
+            results[idx] = v; active--; next();
+          }).catch(function (e) { failed = true; reject(e); });
+        }
+      }
+      next();
+    });
+  }
+
+  // ---- Google（免 key，非官方公共接口）----
+  function gTranslate(text, to) {
+    const tl = LANGS[to].google;
+    const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&dt=t&dj=1'
+      + '&tl=' + encodeURIComponent(tl) + '&q=' + encodeURIComponent(text);
+    return gmRequest({ url: url }).then(function (r) {
+      if (r.status !== 200) throw new Error('Google ' + r.status);
+      const j = JSON.parse(r.text);
+      const segs = j.sentences || [];
+      let s = '';
+      for (let i = 0; i < segs.length; i++) s += (segs[i].trans || '');
+      return s.trim();
+    });
+  }
+
+  // ---- 微软 Edge（免 key，非官方公共接口，支持批量）----
+  let msToken = { v: '', exp: 0 };
+  function msGetToken() {
+    if (msToken.v && Date.now() < msToken.exp) return Promise.resolve(msToken.v);
+    return gmRequest({ url: 'https://edge.microsoft.com/translate/auth' }).then(function (r) {
+      if (r.status !== 200 || !r.text) throw new Error('微软鉴权失败 ' + r.status);
+      msToken = { v: r.text.trim(), exp: Date.now() + 8 * 60 * 1000 };
+      return msToken.v;
+    });
+  }
+  function msBatch(texts, to) {
+    const groups = chunkByChars(texts, 4000, 20);
+    const out = [];
+    let chain = Promise.resolve();
+    groups.forEach(function (g) {
+      chain = chain.then(function () {
+        return msGetToken().then(function (tk) {
+          return gmRequest({
+            method: 'POST',
+            url: 'https://api-edge.cognitive.microsofttranslator.com/translate?api-version=3.0&to=' + encodeURIComponent(LANGS[to].ms),
+            headers: { 'Authorization': 'Bearer ' + tk, 'Content-Type': 'application/json' },
+            data: JSON.stringify(g.map(function (t) { return { Text: t }; }))
+          });
+        }).then(function (r) {
+          if (r.status !== 200) throw new Error('微软 ' + r.status);
+          const arr = JSON.parse(r.text);
+          for (let i = 0; i < g.length; i++) {
+            const x = arr[i];
+            out.push(x && x.translations && x.translations[0] ? x.translations[0].text : '');
+          }
+        });
+      });
+    });
+    return chain.then(function () { return out; });
+  }
+
+  // ---- LLM（OpenAI 兼容）----
+  function llmTranslate(text, to) {
+    const base = String(cfg.llm.baseUrl || '').replace(/\/+$/, '');
+    if (!base || !cfg.llm.key) return Promise.reject(new Error('LLM 未配置 Base URL / API Key'));
+    const url = /\/chat\/completions$/.test(base) ? base : base + '/chat/completions';
+    const sys = 'You are a professional translation engine. Translate the user text into '
+      + (LANGS[to] ? LANGS[to].llm : '简体中文')
+      + '. Output ONLY the translation, no explanation, no quotes. Preserve numbers, URLs, code and proper nouns. If the text is already in the target language, output it unchanged.';
+    return gmRequest({
+      method: 'POST',
+      url: url,
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg.llm.key },
+      data: JSON.stringify({
+        model: cfg.llm.model || 'deepseek-chat',
+        temperature: 0,
+        messages: [{ role: 'system', content: sys }, { role: 'user', content: text }]
+      }),
+      timeout: 30000
+    }).then(function (r) {
+      if (r.status !== 200) throw new Error('LLM ' + r.status + ' ' + r.text.slice(0, 100));
+      const j = JSON.parse(r.text);
+      const out = j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
+      if (!out) throw new Error('LLM 返回为空');
+      return String(out).trim();
+    });
+  }
+
+  function chunkByChars(texts, maxChars, maxItems) {
+    const groups = [];
+    let cur = [], chars = 0;
+    for (let i = 0; i < texts.length; i++) {
+      const t = texts[i];
+      if (cur.length && (chars + t.length > maxChars || cur.length >= maxItems)) {
+        groups.push(cur); cur = []; chars = 0;
+      }
+      cur.push(t); chars += t.length;
+    }
+    if (cur.length) groups.push(cur);
+    return groups;
+  }
+
+  function runEngine(engine, texts, to) {
+    if (engine === 'google') return pool(texts, 2, function (t) { return gTranslate(t, to); });
+    if (engine === 'microsoft') return msBatch(texts, to);
+    if (engine === 'llm') return pool(texts, 2, function (t) { return llmTranslate(t, to); });
+    return Promise.reject(new Error('未知引擎 ' + engine));
+  }
+
+  // 批量翻译：去重 + 命中缓存
+  function translateMany(texts) {
+    const engine = cfg.engine, to = cfg.targetLang;
+    const out = new Array(texts.length).fill('');
+    const uniq = new Map();
+    for (let i = 0; i < texts.length; i++) {
+      const t = texts[i];
+      const key = ckey(engine, to, t);
+      if (cache[key] !== undefined) { out[i] = cache[key]; continue; }
+      if (!uniq.has(t)) uniq.set(t, []);
+      uniq.get(t).push(i);
+    }
+    if (!uniq.size) return Promise.resolve(out);
+    const list = Array.from(uniq.keys());
+    return runEngine(engine, list, to).then(function (res) {
+      for (let i = 0; i < list.length; i++) {
+        const t = list[i];
+        const zh = String(res[i] || '').trim();
+        if (!zh) continue;
+        const idxs = uniq.get(t);
+        for (let k = 0; k < idxs.length; k++) out[idxs[k]] = zh;
+        if (t.length <= 600) cacheSet(ckey(engine, to, t), zh);
+      }
+      return out;
+    });
+  }
+
+  /* ============================================================
+   * 4. 页面翻译（IntersectionObserver 懒加载 + MutationObserver 跟随）
+   * ============================================================ */
+  const BLOCK_TAGS = {
+    P: 1, DIV: 1, LI: 1, H1: 1, H2: 1, H3: 1, H4: 1, H5: 1, H6: 1,
+    TD: 1, TH: 1, DD: 1, DT: 1, BLOCKQUOTE: 1, FIGCAPTION: 1, SECTION: 1,
+    ARTICLE: 1, CAPTION: 1, SUMMARY: 1, LEGEND: 1, ADDRESS: 1, ASIDE: 1,
+    HEADER: 1, FOOTER: 1, NAV: 1, MAIN: 1, UL: 1, OL: 1, DL: 1, TABLE: 1,
+    FORM: 1, FIELDSET: 1, DETAILS: 1, DIALOG: 1, CENTER: 1
+  };
+  const INLINE_ONLY = { TD: 1, TH: 1, LI: 1, DT: 1, DD: 1, LABEL: 1, BUTTON: 1, OPTION: 1, SUMMARY: 1, LEGEND: 1 };
+  const BLOCK_CHILD_SEL = 'p,div,li,h1,h2,h3,h4,h5,h6,td,th,ul,ol,dl,table,section,article,blockquote,pre,form,nav,header,footer,main,aside,figure,details,hgroup,menu';
+  const EXCLUDE_SEL = 'script,style,noscript,textarea,option,code,pre,kbd,samp,svg,math,canvas,iframe,'
+    + '[translate="no"],[contenteditable=""],[contenteditable="true"],.pt-trans,.pt-skip,.pt-ignore';
+  const NEED_TRANS_RE = /[A-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF\u0590-\u06FF\u0900-\u097F\u0E00-\u0E7F\u1E00-\u1EFF\u3040-\u30FF\uAC00-\uD7AF]/;
+
+  const state = {
+    running: false,
+    io: null,
+    mo: null,
+    queue: [],
+    flushTimer: 0,
+    pending: new Set(),
+    scanRoots: new Set(),
+    scanTimer: 0,
+    inflight: 0
+  };
+
+  function normalize(s) {
+    return String(s || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function skipText(t) {
+    if (!t) return true;
+    if (!/\p{L}/u.test(t)) return true;
+    if (cfg.targetLang === 'zh-Hans' || cfg.targetLang === 'zh-Hant') {
+      if (!NEED_TRANS_RE.test(t)) return true;   // 本来就是中文，跳过
+    }
+    if (t.length < 2) return true;
+    return false;
+  }
+
+  function isExcluded(el) {
+    if (!el || !el.closest) return true;
+    if (el.isContentEditable) return true;
+    try { if (el.closest(EXCLUDE_SEL)) return true; } catch (e) { return true; }
+    return false;
+  }
+
+  function nearestBlock(el) {
+    let n = el;
+    while (n && n !== document.body) {
+      if (BLOCK_TAGS[n.tagName]) return n;
+      n = n.parentElement;
+    }
+    return null;
+  }
+
+  function hasBlockChild(block) {
+    try { return !!block.querySelector(BLOCK_CHILD_SEL); } catch (e) { return true; }
+  }
+
+  function collect(root) {
+    if (!root || root.nodeType !== 1) return;
+    if (!root.isConnected) return;
+    if (isExcluded(root)) {
+      // 根自身被排除，但内部可能有可翻译内容（如 body）
+      if (root === document.body) { /* 继续 */ } else return;
+    }
+    let walker;
+    try {
+      walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+    } catch (e) { return; }
+
+    const tasks = [];
+    let n, count = 0;
+    while ((n = walker.nextNode())) {
+      if (++count > 20000) break;
+      if (state.pending.has(n)) continue;
+      const el = n.parentElement;
+      if (!el) continue;
+      if (isExcluded(el)) continue;
+      const text = normalize(n.nodeValue);
+      if (skipText(text)) continue;
+
+      let block = nearestBlock(el);
+      let blockMode = false;
+      let useText = text;
+
+      if (block && cfg.displayMode === 'below'
+        && !INLINE_ONLY[block.tagName]
+        && !block.hasAttribute('data-pt-done')
+        && !hasBlockChild(block)) {
+        const bt = normalize(block.textContent);
+        if (bt.length >= 25 && bt.length <= 900) {
+          blockMode = true;
+          useText = bt;
+          block.setAttribute('data-pt-done', '1');
+        }
+      }
+
+      state.pending.add(n);
+      const task = {
+        node: n,
+        block: blockMode ? block : null,
+        blockMode: blockMode,
+        text: useText,
+        target: blockMode ? block : el
+      };
+      tasks.push(task);
+      if (blockMode) {
+        // 同块内的其他文本节点一并跳过
+        const inner = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, null);
+        let m;
+        while ((m = inner.nextNode())) state.pending.add(m);
+      }
+    }
+
+    if (!tasks.length) return;
+
+    if (!state.io) {
+      state.io = new IntersectionObserver(onIntersect, { rootMargin: '400px 0px', threshold: 0 });
+    }
+    for (let i = 0; i < tasks.length; i++) {
+      const t = tasks[i];
+      t.target.__ptTasks = t.target.__ptTasks || [];
+      t.target.__ptTasks.push(t);
+      state.io.observe(t.target);
+    }
+  }
+
+  function onIntersect(entries) {
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      if (!e.isIntersecting) continue;
+      const list = e.target.__ptTasks;
+      if (list) {
+        for (let k = 0; k < list.length; k++) state.queue.push(list[k]);
+        e.target.__ptTasks = null;
+      }
+      try { state.io.unobserve(e.target); } catch (err) {}
+    }
+    if (state.queue.length) scheduleFlush(120);
+  }
+
+  function scheduleFlush(delay) {
+    if (state.flushTimer) return;
+    state.flushTimer = setTimeout(flushQueue, delay || 120);
+  }
+
+  function flushQueue() {
+    state.flushTimer = 0;
+    if (!state.running || !state.queue.length) return;
+    const batch = state.queue.splice(0, 40).filter(function (t) { return t.node.isConnected; });
+    if (!batch.length) { if (state.queue.length) scheduleFlush(60); return; }
+    const texts = batch.map(function (t) { return t.text; });
+    translateMany(texts).then(function (res) {
+      for (let i = 0; i < batch.length; i++) {
+        if (res[i]) applyTranslation(batch[i], res[i]);
+      }
+      if (state.queue.length) scheduleFlush(60);
+    }).catch(function (e) {
+      toast('翻译失败：' + (e && e.message ? e.message : e));
+    });
+  }
+
+  function applyTranslation(task, zh) {
+    const clean = normalize(zh);
+    if (!clean) return;
+    if (normalize(task.text).toLowerCase() === clean.toLowerCase()) return;
+
+    if (task.blockMode && task.block && task.block.isConnected) {
+      let pdisp = '';
+      try { pdisp = getComputedStyle(task.block.parentElement).display; } catch (e) {}
+      if (!/flex|grid/i.test(pdisp)) {
+        const el = document.createElement('div');
+        el.className = 'pt-trans pt-block';
+        el.setAttribute('translate', 'no');
+        el.textContent = clean;
+        if (task.block.parentNode) {
+          task.block.insertAdjacentElement('afterend', el);
+          return;
+        }
+      }
+    }
+
+    if (!task.node || !task.node.isConnected || !task.node.parentNode) return;
+    const sp = document.createElement('span');
+    sp.className = 'pt-trans pt-inline';
+    sp.setAttribute('translate', 'no');
+    sp.textContent = ' ' + clean;
+    if (task.blockMode && task.block && task.block.isConnected) {
+      task.block.appendChild(sp);   // 块是 flex/grid 项时，译文追加到块尾部
+      return;
+    }
+    task.node.parentNode.insertBefore(sp, task.node.nextSibling);
+  }
+
+  function startPageTranslate() {
+    if (state.running) return;
+    state.running = true;
+    state.pending.clear();
+    state.queue.length = 0;
+    collect(document.body);
+    observeMutations();
+    updateBall();
+    toast('开始翻译本页');
+  }
+
+  function stopPageTranslate() {
+    state.running = false;
+    if (state.io) { try { state.io.disconnect(); } catch (e) {} state.io = null; }
+    if (state.mo) { try { state.mo.disconnect(); } catch (e) {} state.mo = null; }
+    if (state.flushTimer) { clearTimeout(state.flushTimer); state.flushTimer = 0; }
+    state.queue.length = 0;
+    state.pending.clear();
+    state.scanRoots.clear();
+    const trans = document.querySelectorAll('.pt-trans');
+    for (let i = 0; i < trans.length; i++) trans[i].remove();
+    const done = document.querySelectorAll('[data-pt-done]');
+    for (let i = 0; i < done.length; i++) done[i].removeAttribute('data-pt-done');
+    updateBall();
+  }
+
+  function observeMutations() {
+    if (state.mo) return;
+    state.mo = new MutationObserver(function (muts) {
+      if (!state.running) return;
+      for (let i = 0; i < muts.length; i++) {
+        const m = muts[i];
+        if (m.type === 'childList') {
+          for (let k = 0; k < m.addedNodes.length; k++) {
+            const node = m.addedNodes[k];
+            if (node.nodeType === 1) {
+              if (node.classList && node.classList.contains('pt-trans')) continue;
+              queueScan(node);
+            } else if (node.nodeType === 3 && node.parentElement) {
+              queueScan(node.parentElement);
+            }
+          }
+        } else if (m.type === 'characterData' && m.target.parentElement) {
+          queueScan(m.target.parentElement);
+        }
+      }
+    });
+    state.mo.observe(document.body, { childList: true, subtree: true, characterData: true });
+  }
+
+  function queueScan(root) {
+    if (!root || root.nodeType !== 1) return;
+    state.scanRoots.add(root);
+    if (state.scanTimer) return;
+    state.scanTimer = setTimeout(function () {
+      state.scanTimer = 0;
+      if (!state.running) { state.scanRoots.clear(); return; }
+      const roots = Array.from(state.scanRoots);
+      state.scanRoots.clear();
+      for (let i = 0; i < roots.length; i++) {
+        if (roots[i].isConnected) collect(roots[i]);
+      }
+    }, 160);
+  }
+
+  /* ============================================================
+   * 5. 页面内译文样式
+   * ============================================================ */
+  addPageStyle([
+    '.pt-block{display:block!important;margin:4px 0 2px!important;padding-left:10px!important;',
+    'border-left:2px solid rgba(85,150,255,.7)!important;color:inherit!important;opacity:.95!important;',
+    'font-size:.96em!important;line-height:1.6!important;text-align:inherit!important;white-space:normal!important;',
+    'font-family:inherit!important;text-indent:0!important;}',
+    '.pt-inline{color:inherit!important;opacity:.82!important;border-bottom:1px dashed rgba(120,160,255,.55)!important;',
+    'font-size:inherit!important;line-height:inherit!important;}'
+  ].join(''));
+
+  /* ============================================================
+   * 6. UI（Shadow DOM 隔离）
+   * ============================================================ */
+  const UI_CSS = `
+  :host{all:initial;}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  .ball{position:fixed;width:40px;height:40px;border-radius:50%;background:rgba(28,34,46,.82);
+    color:#fff;display:flex;align-items:center;justify-content:center;font:600 14px/1 -apple-system,
+    "Noto Sans SC",system-ui,sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.35);
+    border:1px solid rgba(255,255,255,.18);touch-action:none;user-select:none;cursor:pointer;opacity:.92;}
+  .ball.on{background:#2d7ff9;}
+  .ball:active{transform:scale(.94);}
+  .panel{position:fixed;background:#15181d;color:#e9edf2;border-radius:14px;padding:12px 12px 10px;
+    box-shadow:0 8px 28px rgba(0,0,0,.5);font:13px/1.5 -apple-system,"Noto Sans SC",system-ui,sans-serif;
+    max-height:74vh;overflow:auto;display:none;border:1px solid rgba(255,255,255,.08);}
+  .hd{display:flex;justify-content:space-between;align-items:center;font-weight:600;font-size:14px;margin-bottom:10px;}
+  .x{cursor:pointer;padding:2px 6px;color:#8b949e;font-size:15px;}
+  .x:active{color:#fff;}
+  .row{display:flex;align-items:center;gap:8px;margin:7px 0;}
+  .row label{flex:0 0 74px;color:#9aa4b2;font-size:12px;}
+  select,input{flex:1;min-width:0;background:#0e1116;color:#e9edf2;border:1px solid #2a3038;
+    border-radius:8px;padding:7px 8px;font:13px/1.2 inherit;outline:none;}
+  select:focus,input:focus{border-color:#2d7ff9;}
+  button{font:13px/1 inherit;border-radius:9px;padding:11px 12px;border:1px solid #2a3038;
+    background:#1c2129;color:#e9edf2;cursor:pointer;}
+  button:active{opacity:.8;}
+  .big{flex:1;background:#2d7ff9;border-color:#2d7ff9;font-weight:600;}
+  .big.stop{background:#3a2020;border-color:#7a3030;color:#ffb4b4;}
+  .ghost{flex:0 0 auto;color:#c8d0da;}
+  .sec{margin:12px 0 4px;font-size:12px;color:#7b8794;border-top:1px solid #232830;padding-top:8px;}
+  .small{font-size:12px;color:#8b949e;justify-content:space-between;}
+  .link{color:#4d9bff;cursor:pointer;}
+  .tip{margin-top:10px;font-size:11px;line-height:1.5;color:#6b7684;}
+  .toast{position:fixed;left:50%;transform:translateX(-50%);background:rgba(20,24,30,.94);color:#fff;
+    padding:8px 14px;border-radius:20px;font:13px/1.2 -apple-system,system-ui,sans-serif;display:none;
+    max-width:86vw;text-align:center;border:1px solid rgba(255,255,255,.1);}
+  .selbtn{position:fixed;display:none;background:#2d7ff9;color:#fff;border-radius:20px;
+    padding:9px 13px;font:600 13px/1 -apple-system,system-ui,sans-serif;box-shadow:0 3px 12px rgba(0,0,0,.4);
+    cursor:pointer;white-space:nowrap;border:1px solid rgba(255,255,255,.2);}
+  .bubble{position:fixed;display:none;background:#15181d;color:#e9edf2;border-radius:12px;
+    box-shadow:0 8px 28px rgba(0,0,0,.5);border:1px solid rgba(255,255,255,.08);
+    font:14px/1.65 -apple-system,"Noto Sans SC",system-ui,sans-serif;overflow:hidden;}
+  .bub-hd{display:flex;justify-content:space-between;align-items:center;padding:7px 10px;
+    font-size:12px;color:#7b8794;border-bottom:1px solid #232830;}
+  .bub-body{padding:10px 12px;max-height:44vh;overflow:auto;white-space:pre-wrap;word-break:break-word;}
+  `;
+
+  const UI_HTML = `
+  <div class="ball" id="ball">译</div>
+  <div class="panel" id="panel">
+    <div class="hd"><span>网页翻译</span><span class="x" id="close">✕</span></div>
+    <div class="row">
+      <button class="big" id="toggle">翻译本页</button>
+      <button class="ghost" id="clear">还原</button>
+    </div>
+    <div class="row"><label>引擎</label>
+      <select id="engine">
+        <option value="google">Google（免配置）</option>
+        <option value="microsoft">微软 Edge（免配置）</option>
+        <option value="llm">LLM（自填）</option>
+      </select>
+    </div>
+    <div class="row"><label>目标语言</label><select id="lang"></select></div>
+    <div class="row"><label>译文显示</label>
+      <select id="mode">
+        <option value="below">段落下方</option>
+        <option value="inline">行内追加</option>
+      </select>
+    </div>
+    <div class="sec">LLM（OpenAI 兼容）</div>
+    <div class="row"><label>Base URL</label><input id="llmBase" placeholder="https://api.deepseek.com/v1"></div>
+    <div class="row"><label>API Key</label><input id="llmKey" type="password" placeholder="sk-..."></div>
+    <div class="row"><label>Model</label><input id="llmModel" placeholder="deepseek-chat"></div>
+    <div class="row small">
+      <span id="cacheInfo">缓存 0 条</span>
+      <span class="link" id="clearCache">清空缓存</span>
+      <span class="link" id="hideBall">隐藏悬浮球</span>
+    </div>
+    <div class="tip">Google / 微软走免密钥公共接口，可能因网络或官方调整失效；LLM 需自填密钥，密钥只存在本机 GM 存储里，不会上传。</div>
+  </div>
+  <div class="selbtn" id="selBtn">翻译</div>
+  <div class="bubble" id="bubble">
+    <div class="bub-hd"><span id="bubTitle">译文</span><span class="x" id="bubClose">✕</span></div>
+    <div class="bub-body" id="bubBody"></div>
+  </div>
+  <div class="toast" id="toast"></div>
+  `;
+
+  let host, shadow, elBall, elPanel, elToast, elSelBtn, elBubble, elBubBody, elBubTitle;
+
+  function buildUI() {
+    if (host) return;
+    host = document.createElement('div');
+    host.id = 'pt-host';
+    host.style.cssText = 'all:initial;position:fixed;top:0;left:0;z-index:2147483647;';
+    (document.body || document.documentElement).appendChild(host);
+    shadow = host.attachShadow({ mode: 'open' });
+    const st = document.createElement('style');
+    st.textContent = UI_CSS;
+    shadow.appendChild(st);
+    const wrap = document.createElement('div');
+    wrap.innerHTML = UI_HTML;
+    while (wrap.firstChild) shadow.appendChild(wrap.firstChild);
+
+    elBall = shadow.getElementById('ball');
+    elPanel = shadow.getElementById('panel');
+    elToast = shadow.getElementById('toast');
+    elSelBtn = shadow.getElementById('selBtn');
+    elBubble = shadow.getElementById('bubble');
+    elBubBody = shadow.getElementById('bubBody');
+    elBubTitle = shadow.getElementById('bubTitle');
+
+    const langSel = shadow.getElementById('lang');
+    Object.keys(LANGS).forEach(function (k) {
+      const o = document.createElement('option');
+      o.value = k; o.textContent = LANGS[k].name;
+      langSel.appendChild(o);
+    });
+
+    elBall.style.display = cfg.ball ? 'flex' : 'none';
+    bindUI();
+    placeBall();
+    updateBall();
+  }
+
+  function vp() {
+    const v = window.visualViewport;
+    if (v) return { x: v.offsetLeft, y: v.offsetTop, w: v.width, h: v.height };
+    return { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight };
+  }
+
+  function placeBall() {
+    if (!elBall) return;
+    const p = vp();
+    elBall.style.left = Math.max(p.x + 4, p.x + p.w - 50) + 'px';
+    elBall.style.top = (p.y + p.h - 150) + 'px';
+  }
+
+  function toast(msg) {
+    if (!elToast) return;
+    elToast.textContent = msg;
+    const p = vp();
+    elToast.style.display = 'block';
+    elToast.style.left = (p.x + p.w / 2) + 'px';
+    elToast.style.top = (p.y + p.h - 90) + 'px';
+    elToast.style.transform = 'translateX(-50%)';
+    clearTimeout(toast._t);
+    toast._t = setTimeout(function () { elToast.style.display = 'none'; }, 2200);
+  }
+
+  function updateBall() {
+    if (!elBall) return;
+    elBall.classList.toggle('on', state.running);
+  }
+
+  function openPanel() {
+    if (!host) buildUI();
+    elPanel.style.display = 'block';
+    const p = vp();
+    const w = Math.min(420, p.w - 16);
+    elPanel.style.width = w + 'px';
+    elPanel.style.left = (p.x + (p.w - w) / 2) + 'px';
+    elPanel.style.top = (p.y + Math.max(8, p.h * 0.12)) + 'px';
+    elPanel.style.bottom = 'auto';
+    syncPanel();
+  }
+  function closePanel() { if (elPanel) elPanel.style.display = 'none'; }
+
+  function syncPanel() {
+    if (!elPanel) return;
+    shadow.getElementById('engine').value = cfg.engine;
+    shadow.getElementById('lang').value = cfg.targetLang;
+    shadow.getElementById('mode').value = cfg.displayMode;
+    shadow.getElementById('llmBase').value = cfg.llm.baseUrl;
+    shadow.getElementById('llmKey').value = cfg.llm.key;
+    shadow.getElementById('llmModel').value = cfg.llm.model;
+    const btn = shadow.getElementById('toggle');
+    btn.textContent = state.running ? '停止翻译' : '翻译本页';
+    btn.classList.toggle('stop', state.running);
+    shadow.getElementById('cacheInfo').textContent = '缓存 ' + Object.keys(cache).length + ' 条';
+  }
+
+  function bindUI() {
+    const $ = function (id) { return shadow.getElementById(id); };
+
+    // 悬浮球：单击切换翻译，长按打开面板
+    let pressTimer = 0, longPressed = false;
+    elBall.addEventListener('pointerdown', function (e) {
+      longPressed = false;
+      pressTimer = setTimeout(function () { longPressed = true; openPanel(); }, 550);
+    });
+    elBall.addEventListener('pointerup', function (e) {
+      clearTimeout(pressTimer);
+      if (longPressed) return;
+      if (state.running) stopPageTranslate(); else startPageTranslate();
+    });
+    elBall.addEventListener('pointercancel', function () { clearTimeout(pressTimer); });
+
+    $('close').addEventListener('click', closePanel);
+    $('toggle').addEventListener('click', function () {
+      if (state.running) stopPageTranslate(); else startPageTranslate();
+      syncPanel();
+    });
+    $('clear').addEventListener('click', function () { stopPageTranslate(); syncPanel(); });
+
+    $('engine').addEventListener('change', function (e) { cfg.engine = e.target.value; saveCfg(); });
+    $('lang').addEventListener('change', function (e) {
+      cfg.targetLang = e.target.value; saveCfg();
+      if (state.running) { stopPageTranslate(); startPageTranslate(); }
+    });
+    $('mode').addEventListener('change', function (e) {
+      cfg.displayMode = e.target.value; saveCfg();
+      if (state.running) { stopPageTranslate(); startPageTranslate(); }
+    });
+    $('llmBase').addEventListener('change', function (e) { cfg.llm.baseUrl = e.target.value.trim(); saveCfg(); });
+    $('llmKey').addEventListener('change', function (e) { cfg.llm.key = e.target.value.trim(); saveCfg(); });
+    $('llmModel').addEventListener('change', function (e) { cfg.llm.model = e.target.value.trim(); saveCfg(); });
+
+    $('clearCache').addEventListener('click', function () {
+      cache = {}; cacheDirty = true; flushCache();
+      toast('缓存已清空'); syncPanel();
+    });
+    $('hideBall').addEventListener('click', function () {
+      cfg.ball = false; saveCfg();
+      elBall.style.display = 'none';
+      closePanel();
+      toast('悬浮球已隐藏，可从脚本菜单打开设置');
+    });
+
+    $('bubClose').addEventListener('click', function () { elBubble.style.display = 'none'; });
+  }
+
+  /* ============================================================
+   * 7. 划词翻译（选区旁浮出按钮 → 气泡）
+   * ============================================================ */
+  let selTimer = 0;
+  let lastSel = null;
+
+  function getSelInfo() {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+    const text = normalize(sel.toString());
+    if (text.length < 2 || text.length > 2000) return null;
+    let rect = null;
+    try {
+      const range = sel.getRangeAt(0);
+      rect = range.getBoundingClientRect();
+      if (!rect || (!rect.width && !rect.height)) {
+        const rects = range.getClientRects();
+        if (rects && rects.length) rect = rects[rects.length - 1];
+      }
+    } catch (e) { rect = null; }
+    if (!rect || (!rect.width && !rect.height)) return null;
+    return { text: text, rect: rect };
+  }
+
+  function showSelBtn(info) {
+    if (!elSelBtn) return;
+    lastSel = info;
+    const p = vp();
+    const bw = 68, bh = 34;
+    let left = p.x + Math.min(Math.max(info.rect.right - bw, p.x + 4), p.x + p.w - bw - 4);
+    let top = info.rect.bottom + 10;
+    if (top + bh > p.y + p.h - 4) top = Math.max(p.y + 4, info.rect.top - bh - 10);
+    elSelBtn.style.left = left + 'px';
+    elSelBtn.style.top = top + 'px';
+    elSelBtn.style.display = 'block';
+  }
+  function hideSelBtn() { if (elSelBtn) elSelBtn.style.display = 'none'; }
+
+  function onSelectionChange() {
+    clearTimeout(selTimer);
+    selTimer = setTimeout(function () {
+      if (!elSelBtn) return;
+      const info = getSelInfo();
+      if (!info) { hideSelBtn(); return; }
+      const ae = document.activeElement;
+      if (ae && ae.id === 'pt-host') return;
+      showSelBtn(info);
+    }, 380);
+  }
+
+  function showBubble(text, zh, loading) {
+    const p = vp();
+    const w = Math.min(420, p.w - 16);
+    elBubble.style.display = 'block';
+    elBubble.style.width = w + 'px';
+    elBubTitle.textContent = loading ? '翻译中…' : '译文';
+    elBubBody.textContent = text;
+    let left = p.x + (p.w - w) / 2;
+    elBubble.style.left = left + 'px';
+    elBubble.style.top = (p.y + 60) + 'px';
+    elBubble.style.bottom = 'auto';
+    elBubble.style.maxHeight = (p.h - 120) + 'px';
+  }
+
+  function translateSelection() {
+    if (!lastSel) return;
+    const text = lastSel.text;
+    hideSelBtn();
+    showBubble('翻译中…', '', true);
+    translateMany([text]).then(function (res) {
+      const zh = res[0] || '';
+      showBubble(zh || '（没有结果）', '', false);
+      if (zh) elBubBody.textContent = zh;
+    }).catch(function (e) {
+      showBubble('失败：' + (e && e.message ? e.message : e), '', false);
+    });
+  }
+
+  /* ============================================================
+   * 8. 启动
+   * ============================================================ */
+  function boot() {
+    buildUI();
+    document.addEventListener('selectionchange', onSelectionChange);
+    elSelBtn.addEventListener('click', translateSelection);
+    window.addEventListener('scroll', function () {
+      if (!elSelBtn || elSelBtn.style.display !== 'block') return;
+      const info = getSelInfo();
+      if (!info) { hideSelBtn(); return; }
+      showSelBtn(info);
+    }, { passive: true, capture: true });
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', function () { placeBall(); });
+      window.visualViewport.addEventListener('scroll', function () { placeBall(); });
+    }
+    window.addEventListener('resize', placeBall);
+
+    if (typeof GM_registerMenuCommand === 'function') {
+      try {
+        GM_registerMenuCommand('翻译设置', openPanel);
+        GM_registerMenuCommand('翻译 / 还原本页', function () {
+          if (state.running) stopPageTranslate(); else startPageTranslate();
+        });
+      } catch (e) {}
+    }
+
+    // 自动跟随页面自身的 hash 变化（SPA 切换路由时重置）
+    let lastHref = location.href;
+    setInterval(function () {
+      if (location.href !== lastHref) {
+        lastHref = location.href;
+        if (state.running) {
+          state.pending.clear();
+          state.queue.length = 0;
+        }
+      }
+    }, 1500);
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
+})();
