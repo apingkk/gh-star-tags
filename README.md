@@ -9,7 +9,7 @@
 | 脚本 | 安装 | 作用 |
 | --- | :---: | --- |
 | **H5 视频工具箱（手机版）** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/h5-video-tools-mobile/main/h5-video-tools-mobile.user.js) | 已迁移到独立仓库 [Apingkk/h5-video-tools-mobile](https://github.com/Apingkk/h5-video-tools-mobile)：接管站点播放器 / 选集线路 / 清晰度 / 手势 / 画中画 / 当前视频信息 |
-| **GitHub 星标分类（标签管理）** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/gh-star-tags.user.js) | 给 GitHub 星标仓库打标签，支持坚果云 WebDAV 同步 |
+| **GitHub 星标分类（标签管理）** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/gh-star-tags.user.js) | 给 GitHub 星标仓库打标签，恢复 Star Lists 加入列表入口，支持坚果云 WebDAV 同步 |
 | **必应：点结果直达网页** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/bing-skip-app-dialog.user.js) | 跳过「继续…/打开必应应用」弹窗，点搜索结果直接进网页 |
 | **网页剪贴板写入拦截** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/clip-guard.user.js) | 拦掉网页往系统剪贴板静默塞推广口令，黑白名单可切换、可导入导出 |
 | **网页翻译（双语对照）** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/page-translate.user.js) | 滚到哪翻到哪的整页双语翻译，动态菜单跟随翻译，划词即译，可选 Google / 微软 / 自填 LLM |
@@ -30,6 +30,7 @@
 <summary><strong>功能</strong></summary>
 
 - **仓库页一键打标**：仓库页右下角出现 `🏷 打标签` 按钮，点开选标签；没有的标签直接输入新建。已打标签时按钮显示当前标签。
+- **仓库页「▾ 加入列表」**：GitHub 移动端网页去掉了 Star 旁的列表入口，这里在仓库页 Star 按钮右侧补回一个 `▾` 分裂按钮，点开勾选自己的 Star Lists 即可保存（走 GitHub 自己的 `/lists` 表单，不需要 token）。
 - **左侧垂直标签树**：屏幕左缘的 `🏷` 把手可上下 / 左右拖动（位置会记住，设置里可重置）；点一下从左侧滑出侧栏，列出所有标签，点标签展开该分类下的仓库列表，点仓库在新标签页打开。
 - **侧栏常用入口**：侧栏顶部提供 ⭐ 星标仓库、⑂ 复刻仓库、📁 我的仓库、🛠 开发者设置 四个链接。
 - **排序**：侧栏右上角 `⇅`，在标签列表上方内联展开排序面板（默认顺序 / 字母排序 + 反转顺序）。
