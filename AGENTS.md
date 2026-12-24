@@ -9,6 +9,7 @@
 - `gh-star-tags.user.js`：GitHub 星标仓库标签分类，支持坚果云 WebDAV 同步
 - `bing-skip-app-dialog.user.js`：必应移动端搜索点结果直达网页，跳过「继续…/打开必应应用」弹窗
 - `clip-guard.user.js`：拦截网页静默写入系统剪贴板
+- `page-translate.user.js`：整页双语翻译（滚到哪翻到哪）+ 动态菜单跟随 + 划词即译，引擎可选 Google / 微软 / 自填 LLM
 - `README.md`、`LICENSE`（MIT）、`.gitignore`
 
 本地工作副本在 `/storage/emulated/0/EtaProjects/coolapk/gh-star-tags-repo/`，改动后同步一份到本目录。
