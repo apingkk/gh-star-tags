@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GitHub 星标分类（标签管理）
 // @namespace    https://eta.local/gh-star-tags
-// @version      2.7.2
+// @version      2.7.3
 // @description  给 GitHub 星标仓库打标签分类；左侧垂直标签树（内联排序/反转、展开记忆）、常用入口（星标/复刻/我的仓库/开发者设置）、仓库页星标旁「▾ 加入列表」恢复 GitHub 移动端被移除的 Star Lists 入口、深浅色自适应、坚果云 WebDAV 同步｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        https://github.com/*
@@ -1266,13 +1266,17 @@
   }
 
   function alJoin(starBtn, btn) {
-    // 只把 Star 按钮和 ▾ 拉到同一行；不动兄弟节点的其它布局
+    // 只对「仅包含 Star 按钮 + 本 ▾」的小容器设单行布局；
+    // 容器里还有 关注 / 复刻 等兄弟按钮时不动布局，避免窄屏被挤出
     var parent = starBtn.parentNode;
-    if (parent && parent.nodeType === 1 && parent.children.length <= 3) {
-      parent.style.flexWrap = 'nowrap';
+    if (parent && parent.nodeType === 1 && parent.children.length <= 2) {
+      parent.style.display = 'flex';
       parent.style.flexDirection = 'row';
+      parent.style.flexWrap = 'nowrap';
       parent.style.alignItems = 'stretch';
     }
+    starBtn.style.flex = '0 0 auto';
+    btn.style.flex = '0 0 auto';
     starBtn.style.borderTopRightRadius = '0';
     starBtn.style.borderBottomRightRadius = '0';
     starBtn.style.marginRight = '0';
@@ -1305,8 +1309,8 @@
   function alDecorateStar(starBtn) {
     var label = starBtn.querySelector('.ghst-al-label');
     if (!label) {
-      var txt = (starBtn.textContent || '').replace(/\s+/g, '');
-      if (txt.indexOf('星标') !== -1 || /Star/i.test(txt)) return; // 宽屏本来就有文字
+      // 移动端按钮里带隐藏的 "Star" 文本，不能靠 textContent 判断是否已有文字；
+      // 宽屏原生下拉存在时 alTryInit 已经 cleanup 不会再走到这里
       label = document.createElement('span');
       label.className = 'ghst-al-label';
       label.style.cssText = 'margin-left:6px;font-size:12px;line-height:1;white-space:nowrap;font-weight:600';
