@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GitHub 星标分类（标签管理）
 // @namespace    https://eta.local/gh-star-tags
-// @version      2.7.6
+// @version      2.7.7
 // @description  给 GitHub 星标仓库打标签分类；左侧垂直标签树（内联排序/反转、展开记忆）、常用入口（星标/复刻/我的仓库/开发者设置）、仓库页星标旁「▾ 加入列表」恢复 GitHub 移动端被移除的 Star Lists 入口、深浅色自适应、坚果云 WebDAV 同步｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        https://github.com/*
@@ -1300,24 +1300,15 @@
     return /list|列表/.test(lab);
   }
 
+  // 判断 GitHub 自己是否已经把「星标 + 数量 / 下拉」显示出来了。
+  // 不用 DOM 结构猜（关注 / 复刻 也是 details/summary，容易误判），
+  // 直接看按钮的可见文字 innerText：宽屏会显示数字或 Star 字样，竖屏图标按钮是空串。
   function alHasNativeCaret(starBtn) {
-    var p = starBtn.parentNode;
-    if (!p) return false;
-    // 紧跟在 Star 之后的兄弟才是它的 caret
-    var next = starBtn.nextElementSibling;
-    if (next && (next.tagName === 'DETAILS' || next.tagName === 'SUMMARY' || next.querySelector('summary'))) return true;
-    // 或在同一小组容器里出现 GitHub 的列表菜单节点
-    var scope = [p, p.parentNode];
-    for (var i = 0; i < scope.length; i++) {
-      var g = scope[i];
-      if (!g || g.nodeType !== 1 || g.children.length > 4) continue;
-      var menus = g.querySelectorAll('.js-user-list-menu-content-root, details, summary');
-      for (var j = 0; j < menus.length; j++) {
-        if (menus[j].contains(starBtn) || starBtn.contains(menus[j])) continue;
-        if (alIsListMenuEl(menus[j])) return true;
-      }
-    }
-    return false;
+    var lbl = starBtn.querySelector('.ghst-al-label');
+    var txt = (starBtn.innerText || '').replace(/\s+/g, '');
+    if (lbl) txt = txt.replace((lbl.innerText || '').replace(/\s+/g, ''), '');  // 扣除自己补的文字
+    // 只有「带有数字」才算原生已把数量显示出来；竖屏图标按钮即使带隐藏 Star 文本也没有数字
+    return /\d/.test(txt);
   }
 
   // 竖屏下 GitHub 把 Star 按钮收成纯图标、星标数藏进「关于」区；把「星标 13.9k」补回按钮里
