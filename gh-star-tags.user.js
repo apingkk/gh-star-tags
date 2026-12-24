@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GitHub 星标分类（标签管理）
 // @namespace    https://eta.local/gh-star-tags
-// @version      2.7.3
+// @version      2.7.4
 // @description  给 GitHub 星标仓库打标签分类；左侧垂直标签树（内联排序/反转、展开记忆）、常用入口（星标/复刻/我的仓库/开发者设置）、仓库页星标旁「▾ 加入列表」恢复 GitHub 移动端被移除的 Star Lists 入口、深浅色自适应、坚果云 WebDAV 同步｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        https://github.com/*
@@ -1269,14 +1269,18 @@
     // 只对「仅包含 Star 按钮 + 本 ▾」的小容器设单行布局；
     // 容器里还有 关注 / 复刻 等兄弟按钮时不动布局，避免窄屏被挤出
     var parent = starBtn.parentNode;
-    if (parent && parent.nodeType === 1 && parent.children.length <= 2) {
+    if (parent && parent.nodeType === 1) {
+      // 允许换行：窄屏三颗按钮（关注 / 复刻 / 星标）挤一行时，星标整块掉到第二行，
+      // 不再被 flex 压扁成只有一个「星」字
       parent.style.display = 'flex';
       parent.style.flexDirection = 'row';
-      parent.style.flexWrap = 'nowrap';
-      parent.style.alignItems = 'stretch';
+      parent.style.flexWrap = 'wrap';
+      parent.style.alignItems = 'center';
     }
     starBtn.style.flex = '0 0 auto';
     btn.style.flex = '0 0 auto';
+    starBtn.style.maxWidth = 'none';
+    starBtn.style.overflow = 'visible';
     starBtn.style.borderTopRightRadius = '0';
     starBtn.style.borderBottomRightRadius = '0';
     starBtn.style.marginRight = '0';
@@ -1321,6 +1325,7 @@
       starBtn.style.paddingRight = '10px';
       starBtn.style.display = 'inline-flex';
       starBtn.style.alignItems = 'center';
+      starBtn.style.whiteSpace = 'nowrap';
       starBtn.setAttribute('data-ghst-al', '1');
     }
     var count = alStarCount();
