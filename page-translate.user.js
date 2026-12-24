@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         网页翻译（双语对照 · 滚到哪翻到哪）
 // @namespace    https://eta.local/page-translate
-// @version      1.4.2
+// @version      1.4.3
 // @description  整页懒加载双语翻译 + 动态菜单跟随 + 划词即译，支持 Google / 微软 / 自填 LLM 三种后端，可切换仅显示译文，自动检测页面语言触发自动翻译，桌面模式可用｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        *://*/*
@@ -123,6 +123,9 @@
     const pre = LLM_PRESETS[c.llm.preset];
     if (pre && pre.baseUrl && !c.llm.baseUrl) c.llm.baseUrl = pre.baseUrl;
     if (pre && pre.model && !c.llm.model) c.llm.model = pre.model;
+    c.llm.key = cleanKey(c.llm.key);          // 老数据里可能带了空格 / Bearer 前缀
+    c.llm.baseUrl = String(c.llm.baseUrl || '').trim();
+    c.llm.model = String(c.llm.model || '').trim();
     if (!c.ballPos || typeof c.ballPos !== 'object') c.ballPos = { edge: 'right', pos: 0.55 };
     if (['left', 'right', 'top', 'bottom'].indexOf(c.ballPos.edge) < 0) c.ballPos.edge = 'right';
     c.ballPos.pos = Math.min(1, Math.max(0, Number(c.ballPos.pos)));
@@ -342,10 +345,18 @@
     return chain.then(function () { return out; });
   }
 
+  // API Key 清洗：去空白 / 零宽字符 / 误带的 Bearer 前缀
+  function cleanKey(v) {
+    return String(v || '')
+      .replace(/[\s\u00a0\u200b-\u200f\ufeff]+/g, '')
+      .replace(/^bearer/i, '');
+  }
+
   // ---- LLM（OpenAI 兼容）----
   function llmTranslate(text, to) {
-    const base = String(cfg.llm.baseUrl || '').replace(/\/+$/, '');
-    if (!base || !cfg.llm.key) return Promise.reject(new Error('LLM 未配置 Base URL / API Key'));
+    const base = String(cfg.llm.baseUrl || '').trim().replace(/\/+$/, '');
+    const key = cleanKey(cfg.llm.key);
+    if (!base || !key) return Promise.reject(new Error('LLM 未配置 Base URL / API Key'));
     const url = /\/chat\/completions$/.test(base) ? base : base + '/chat/completions';
     const sys = 'You are a professional translation engine. Translate the user text into '
       + (LANGS[to] ? LANGS[to].llm : '简体中文')
@@ -353,7 +364,7 @@
     return gmRequest({
       method: 'POST',
       url: url,
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg.llm.key },
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
       data: JSON.stringify({
         model: cfg.llm.model || 'deepseek-flash',
         temperature: 0,
@@ -361,7 +372,14 @@
       }),
       timeout: 30000
     }).then(function (r) {
-      if (r.status !== 200) throw new Error('LLM ' + r.status + ' ' + r.text.slice(0, 100));
+      if (r.status !== 200) {
+        const tail = key.length > 4 ? '（当前 Key 尾号 ' + key.slice(-4) + '）' : '';
+        let hint = '';
+        if (r.status === 401 || r.status === 403) hint = ' · Key 无效或与服务商不匹配';
+        else if (r.status === 404) hint = ' · 模型名或 Base URL 不对';
+        else if (r.status === 429) hint = ' · 额度/并发受限';
+        throw new Error('LLM ' + r.status + hint + tail + ' ' + r.text.slice(0, 90));
+      }
       const j = JSON.parse(r.text);
       const out = j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
       if (!out) throw new Error('LLM 返回为空');
@@ -886,7 +904,11 @@
   .searchbox{display:flex;align-items:center;gap:8px;background:#f1f4f8;border:1px solid #e6ebf1;
     border-radius:12px;padding:9px 12px;margin-bottom:12px;}
   .searchbox input{flex:1;min-width:0;background:none;border:none;padding:0;font:13px/1.3 inherit;
-    color:#1c2129;outline:none;}
+    color:#1c2129;outline:none;-webkit-appearance:none;appearance:none;}
+  .empty{display:none;padding:18px 4px;text-align:center;font-size:13px;color:#9aa4b2;}
+  .empty.on{display:block;}
+  input.masked{-webkit-text-security:disc;text-security:disc;}
+  .eye{flex:0 0 auto;padding:8px 10px;font-size:12px;}
   .sico{color:#9aa4b2;font-size:15px;}
   .gtitle{font-size:12px;color:#8b95a3;margin:15px 0 5px;letter-spacing:.02em;}
   .item{display:flex;align-items:center;gap:10px;padding:11px 12px;border-radius:12px;cursor:pointer;margin:0 -4px;}
@@ -1020,7 +1042,9 @@
     </div>
 
     <div class="pg on" id="pg-home">
-      <div class="searchbox"><span class="sico">⌕</span><input id="search" placeholder="在设置中搜索" autocomplete="off"></div>
+      <div class="searchbox"><span class="sico">⌕</span><input id="search" type="search" name="ptq-8f2c" placeholder="在设置中搜索"
+        autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></div>
+      <div class="empty" id="emptyHint">没有匹配的设置项</div>
       <div class="gtitle">通用</div>
       <div class="item" data-go="overview" data-kw="概览 状态 页面语言 目标语言 引擎 缓存">
         <span class="ico">◉</span><span class="itxt">概览</span>
@@ -1094,9 +1118,14 @@
       <div class="row"><label>目标语言</label><select id="lang"></select></div>
       <div class="gtitle">LLM 服务商（接口已预置，只需填 API Key）</div>
       <div class="row"><label>服务商</label><select id="llmPreset"></select></div>
-      <div class="row"><label>API Key</label><input id="llmKey" type="password" placeholder="sk-..." autocomplete="off"></div>
-      <div class="row"><label>模型</label><input id="llmModel" placeholder="deepseek-flash"></div>
-      <div class="row"><label>Base URL</label><input id="llmBase" placeholder="https://api.deepseek.com/v1"></div>
+      <div class="row"><label>API Key</label>
+        <input id="llmKey" type="text" class="masked" name="ptk-3d91" placeholder="sk-..." autocomplete="off"
+          autocorrect="off" autocapitalize="off" spellcheck="false" data-form-type="other">
+        <button class="ghost eye" id="llmEye" type="button">显示</button>
+        <button class="ghost eye" id="llmClr" type="button">清空</button>
+      </div>
+      <div class="row"><label>模型</label><input id="llmModel" name="ptm-51ac" placeholder="deepseek-flash" autocomplete="off" spellcheck="false"></div>
+      <div class="row"><label>Base URL</label><input id="llmBase" name="ptb-6e77" placeholder="https://api.deepseek.com/v1" autocomplete="off" spellcheck="false" inputmode="url"></div>
       <div class="row"><button class="ghost" id="llmTest" style="flex:1">测试连接</button></div>
       <div class="tip" id="llmTip">选好服务商后，Base URL 与默认模型会自动填好，填上你自己的 API Key 就能用。密钥只存在本机 GM 存储里，不会上传。</div>
     </div>
@@ -1144,6 +1173,23 @@
     elBubble = shadow.getElementById('bubble');
     elBubBody = shadow.getElementById('bubBody');
     elBubTitle = shadow.getElementById('bubTitle');
+
+    // 统一加固：禁止浏览器自动填充（Edge/Chrome 会忽略 autocomplete=off，给随机 name 更保险）
+    try {
+      shadow.querySelectorAll('input, textarea').forEach(function (el, i) {
+        if (!el.getAttribute('name')) el.setAttribute('name', 'ptf' + i + Math.random().toString(36).slice(2, 6));
+        el.setAttribute('autocomplete', 'off');
+        el.setAttribute('autocorrect', 'off');
+        el.setAttribute('autocapitalize', 'off');
+        el.setAttribute('spellcheck', 'false');
+        el.setAttribute('data-form-type', 'other');
+        el.setAttribute('data-lpignore', 'true');
+      });
+      shadow.querySelectorAll('select').forEach(function (el, i) {
+        if (!el.getAttribute('name')) el.setAttribute('name', 'pts' + i + Math.random().toString(36).slice(2, 6));
+        el.setAttribute('autocomplete', 'off');
+      });
+    } catch (e) {}
 
     const langSel = shadow.getElementById('lang');
     Object.keys(LANGS).forEach(function (k) {
@@ -1280,8 +1326,10 @@
     elPanel.style.width = w + 'px';
     elPanel.style.left = (p.x + (p.w - w) / 2) + 'px';
     elPanel.style.top = (p.y + Math.max(8, p.h * 0.1)) + 'px';
+    resetSearch();          // 清掉可能被浏览器自动填充进来的内容
     syncPanel();
     showPage(page || 'home');
+    setTimeout(resetSearch, 60);   // 有的浏览器在面板出现后一帧才填充
   }
   function closePanel() { if (elPanel) { elPanel.style.display = 'none'; } }
 
@@ -1328,6 +1376,40 @@
   }
 
   /* ---------- 高级设置 ---------- */
+  // 清空搜索框并把主列表恢复为全显示
+  function resetSearch() {
+    if (!shadow) return;
+    const se = shadow.getElementById('search');
+    if (se && se.value) se.value = '';
+    applySearch('');
+  }
+
+  function applySearch(raw) {
+    if (!shadow) return;
+    const q = String(raw || '').trim().toLowerCase();
+    const items = shadow.querySelectorAll('#pg-home .item');
+    let shown = 0;
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const hay = ((it.getAttribute('data-kw') || '') + ' ' + it.textContent).toLowerCase();
+      const hit = !q || hay.indexOf(q) >= 0;
+      it.style.display = hit ? '' : 'none';
+      if (hit) shown++;
+    }
+    const gtitles = shadow.querySelectorAll('#pg-home .gtitle');
+    for (let i = 0; i < gtitles.length; i++) {
+      const g = gtitles[i];
+      let n = g.nextElementSibling, any = false;
+      while (n && !n.classList.contains('gtitle')) {
+        if (n.classList.contains('item') && n.style.display !== 'none') any = true;
+        n = n.nextElementSibling;
+      }
+      g.style.display = any ? '' : 'none';
+    }
+    const eh = shadow.getElementById('emptyHint');
+    if (eh) eh.classList.toggle('on', !!q && shown === 0);
+  }
+
   function showPage(name) {
     if (!shadow) return;
     const pages = shadow.querySelectorAll('.pg');
@@ -1348,7 +1430,7 @@
     $('mode').value = cfg.displayMode;
     $('llmPreset').value = cfg.llm.preset;
     $('llmBase').value = cfg.llm.baseUrl;
-    $('llmKey').value = cfg.llm.key;
+    if (shadow.activeElement !== $('llmKey')) $('llmKey').value = cfg.llm.key;
     $('llmModel').value = cfg.llm.model;
 
     const here = normHost(location.hostname);
@@ -1507,6 +1589,11 @@
   /* ---------- 事件绑定 ---------- */
   function bindUI() {
     const $ = function (id) { return shadow.getElementById(id); };
+    // 绑定失败不该拖垮后面的所有控件
+    const on = function (id, ev, fn) {
+      const el = shadow.getElementById(id);
+      if (el) el.addEventListener(ev, fn);
+    };
 
     // 悬浮球：单击切换翻译，长按开抽屉，拖动后自动吸附到最近的边
     let drag = null;
@@ -1555,18 +1642,18 @@
     elMask.addEventListener('click', closeSheet);
 
     // 顶部：tab 切换 / 齿轮
-    $('tabPage').addEventListener('click', function () {
+    on('tabPage', 'click', function () {
       $('tabPage').classList.add('on'); $('tabText').classList.remove('on');
       $('panePage').classList.add('on'); $('paneText').classList.remove('on');
     });
-    $('tabText').addEventListener('click', function () {
+    on('tabText', 'click', function () {
       $('tabText').classList.add('on'); $('tabPage').classList.remove('on');
       $('paneText').classList.add('on'); $('panePage').classList.remove('on');
     });
-    $('gear').addEventListener('click', function () { openPanel('home'); });
+    on('gear', 'click', function () { openPanel('home'); });
 
     // 站点卡片主按钮
-    $('goBtn').addEventListener('click', function () {
+    on('goBtn', 'click', function () {
       if (state.running) stopPageTranslate(); else startPageTranslate();
       syncSheet();
     });
@@ -1577,19 +1664,19 @@
         setEngine(c.getAttribute('data-eng'), c.getAttribute('data-preset'));
       });
     });
-    $('moreEng').addEventListener('click', function () { openPanel('service'); });
+    on('moreEng', 'click', function () { openPanel('service'); });
 
     // 样式
-    $('modeSel').addEventListener('change', function (e) { setDisplayMode(e.target.value); });
-    $('segDual').addEventListener('click', function () { setDisplayMode('below'); });
-    $('segOnly').addEventListener('click', function () { setDisplayMode('only'); });
+    on('modeSel', 'change', function (e) { setDisplayMode(e.target.value); });
+    on('segDual', 'click', function () { setDisplayMode('below'); });
+    on('segOnly', 'click', function () { setDisplayMode('only'); });
 
     // 开关
-    $('tgAuto').addEventListener('click', function () {
+    on('tgAuto', 'click', function () {
       cfg.autoOn = !cfg.autoOn; saveCfg(); syncSheet(); syncPanel();
       toast('自动翻译已' + (cfg.autoOn ? '开启' : '关闭'));
     });
-    $('tgForce').addEventListener('click', function () {
+    on('tgForce', 'click', function () {
       const here = normHost(location.hostname);
       if (!here) return;
       if (siteIn(cfg.autoSites, here)) {
@@ -1602,12 +1689,12 @@
       }
       saveCfg(); syncSheet(); syncPanel();
     });
-    $('tgSel').addEventListener('click', function () {
+    on('tgSel', 'click', function () {
       cfg.selOn = !cfg.selOn; saveCfg(); syncSheet();
       if (!cfg.selOn) hideSelBtn();
       toast('划词翻译已' + (cfg.selOn ? '开启' : '关闭'));
     });
-    $('tgBall').addEventListener('click', function () {
+    on('tgBall', 'click', function () {
       cfg.ball = !cfg.ball; saveCfg();
       elBall.style.display = cfg.ball ? 'flex' : 'none';
       syncSheet();
@@ -1615,7 +1702,7 @@
     });
 
     // 底部动作
-    $('btnSaveSite').addEventListener('click', function () {
+    on('btnSaveSite', 'click', function () {
       const here = normHost(location.hostname);
       if (!here) return;
       cfg.neverSites = cfg.neverSites.filter(function (h) { return h !== here; });
@@ -1623,7 +1710,7 @@
       saveCfg(); syncSheet(); syncPanel();
       toast('已保存到本站：' + here);
     });
-    $('btnBanSite').addEventListener('click', function () {
+    on('btnBanSite', 'click', function () {
       const here = normHost(location.hostname);
       if (!here) return;
       cfg.autoSites = cfg.autoSites.filter(function (h) { return h !== here; });
@@ -1631,13 +1718,13 @@
       saveCfg(); syncSheet(); syncPanel();
       toast('已在此站点停用自动翻译');
     });
-    $('btnClearCache').addEventListener('click', function () {
+    on('btnClearCache', 'click', function () {
       cache = {}; cacheDirty = true; flushCache();
       toast('缓存已清空'); syncSheet(); syncPanel();
     });
 
     // 文本翻译
-    $('textGo').addEventListener('click', function () {
+    on('textGo', 'click', function () {
       const txt = normalize($('textIn').value);
       const out = $('textOut');
       if (!txt) { toast('先输入要翻译的文字'); return; }
@@ -1650,48 +1737,58 @@
         out.textContent = '失败：' + (e && e.message ? e.message : e);
       });
     });
-    $('textClear').addEventListener('click', function () {
+    on('textClear', 'click', function () {
       $('textIn').value = '';
       $('textOut').textContent = '';
       $('textOut').classList.remove('on');
     });
 
     // ---- 高级设置 ----
-    $('close').addEventListener('click', closePanel);
+    on('close', 'click', closePanel);
     shadow.querySelectorAll('#pg-home .item').forEach(function (it) {
       it.addEventListener('click', function () { showPage(it.getAttribute('data-go')); });
     });
     shadow.querySelectorAll('.back').forEach(function (b) {
       b.addEventListener('click', function () { showPage(b.getAttribute('data-back') || 'home'); });
     });
-    $('search').addEventListener('input', function () {
-      const q = this.value.trim().toLowerCase();
-      const items = shadow.querySelectorAll('#pg-home .item');
-      for (let i = 0; i < items.length; i++) {
-        const it = items[i];
-        const hay = ((it.getAttribute('data-kw') || '') + ' ' + it.textContent).toLowerCase();
-        it.style.display = (!q || hay.indexOf(q) >= 0) ? '' : 'none';
-      }
-      const gtitles = shadow.querySelectorAll('#pg-home .gtitle');
-      for (let i = 0; i < gtitles.length; i++) {
-        const g = gtitles[i];
-        let n = g.nextElementSibling, any = false;
-        while (n && !n.classList.contains('gtitle')) {
-          if (n.classList.contains('item') && n.style.display !== 'none') any = true;
-          n = n.nextElementSibling;
-        }
-        g.style.display = any ? '' : 'none';
-      }
+    // 搜索框：只在用户自己聚焦并输入时过滤，自动填充的内容一律忽略
+    let searching = false;
+    const searchEl = $('search');
+    searchEl.addEventListener('focus', function () { searching = true; });
+    searchEl.addEventListener('blur', function () {
+      searching = false;
+      if (searchEl.value && !searching) { /* 保留用户输入 */ }
+    });
+    searchEl.addEventListener('input', function () {
+      if (!searching || shadow.activeElement !== searchEl) { resetSearch(); return; }
+      applySearch(searchEl.value);
+    });
+    on('llmEye', 'click', function () {
+      const k = $('llmKey');
+      const masked = k.classList.toggle('masked');
+      $('llmEye').textContent = masked ? '显示' : '隐藏';
+    });
+    on('llmClr', 'click', function () {
+      $('llmKey').value = '';
+      cfg.llm.key = '';
+      saveCfg(); syncPanel();
+      toast('API Key 已清空');
+    });
+    on('llmKey', 'input', function () {
+      // 输入时立刻清洗并落盘，免得改了不切焦点就丢
+      const v = cleanKey(this.value);
+      if (v !== this.value) this.value = v;
+      cfg.llm.key = v; saveCfg();
     });
 
-    $('engine').addEventListener('change', function (e) { setEngine(e.target.value); });
-    $('lang').addEventListener('change', function (e) {
+    on('engine', 'change', function (e) { setEngine(e.target.value); });
+    on('lang', 'change', function (e) {
       cfg.targetLang = e.target.value; saveCfg(); syncSheet(); syncPanel();
       if (state.running) { stopPageTranslate(); startPageTranslate(); }
     });
-    $('mode').addEventListener('change', function (e) { setDisplayMode(e.target.value); });
+    on('mode', 'change', function (e) { setDisplayMode(e.target.value); });
 
-    $('llmPreset').addEventListener('change', function (e) {
+    on('llmPreset', 'change', function (e) {
       const p = LLM_PRESETS[e.target.value];
       cfg.llm.preset = e.target.value;
       if (p) {
@@ -1701,34 +1798,49 @@
       saveCfg(); syncPanel(); syncSheet();
       toast('已切换到 ' + (p ? p.name : '自定义') + '，填上 API Key 即可');
     });
-    $('llmKey').addEventListener('change', function (e) {
-      cfg.llm.key = e.target.value.trim(); saveCfg(); syncPanel(); syncSheet();
+    on('llmKey', 'change', function (e) {
+      cfg.llm.key = cleanKey(e.target.value); e.target.value = cfg.llm.key;
+      saveCfg(); syncPanel(); syncSheet();
     });
-    $('llmModel').addEventListener('change', function (e) {
+    on('llmModel', 'change', function (e) {
       cfg.llm.model = e.target.value.trim(); saveCfg(); syncPanel();
     });
-    $('llmBase').addEventListener('change', function (e) {
+    on('llmBase', 'change', function (e) {
       cfg.llm.baseUrl = e.target.value.trim(); saveCfg(); syncPanel();
     });
-    $('llmTest').addEventListener('click', function () {
+    on('llmTest', 'click', function () {
       const tip = $('llmTip');
+      // 以输入框里的当前值为准，避免改了没触发 change 就用旧值测试
+      cfg.llm.baseUrl = String($('llmBase').value || '').trim();
+      cfg.llm.model = String($('llmModel').value || '').trim();
+      cfg.llm.key = cleanKey($('llmKey').value);
+      $('llmKey').value = cfg.llm.key;
+      cfg.llm.preset = $('llmPreset').value;
+      saveCfg();
       if (!cfg.llm.key) { tip.textContent = '还没填 API Key'; return; }
+      const pre0 = LLM_PRESETS[cfg.llm.preset] || {};
+      const needSk = /DeepSeek|OpenAI|硅基|Kimi|智谱|通义|Groq|OpenRouter/i.test(pre0.name || '');
+      if (needSk && !/^sk-[A-Za-z0-9]/.test(cfg.llm.key)) {
+        tip.textContent = '提示：' + pre0.name + ' 的 Key 一般以 sk- 开头（当前是 "' + cfg.llm.key.slice(0, 6) + '…"，尾号 ' + cfg.llm.key.slice(-4) + '），请确认没有贴错或被浏览器自动填充。';
+        return;
+      }
       tip.textContent = '正在测试 ' + (LLM_PRESETS[cfg.llm.preset] || {}).name + ' …';
       const savedEngine = cfg.engine;
       cfg.engine = 'llm';
       llmTranslate('Hello, this is a connection test.', cfg.targetLang).then(function (out) {
         tip.textContent = '连接成功 · 模型 ' + cfg.llm.model + '：' + out.slice(0, 60);
       }).catch(function (e) {
-        tip.textContent = '连接失败：' + (e && e.message ? e.message : e);
+        const pn = (LLM_PRESETS[cfg.llm.preset] || {}).name || 'LLM';
+        tip.textContent = '连接失败 · ' + pn + ' · ' + (e && e.message ? e.message : e);
       }).then(function () { cfg.engine = savedEngine; });
     });
 
-    $('autoSw').addEventListener('click', function () {
+    on('autoSw', 'click', function () {
       cfg.autoOn = !cfg.autoOn;
       saveCfg(); syncPanel(); syncSheet();
       toast('自动翻译已' + (cfg.autoOn ? '开启' : '关闭'));
     });
-    $('siteToggle').addEventListener('click', function () {
+    on('siteToggle', 'click', function () {
       const here = normHost(location.hostname);
       if (!here) return;
       if (siteIn(cfg.autoSites, here)) {
@@ -1742,17 +1854,17 @@
       cfg.autoSites = cfg.autoSites.map(normHost).filter(Boolean);
       saveCfg(); syncPanel(); syncSheet();
     });
-    $('siteSave').addEventListener('click', function () {
+    on('siteSave', 'click', function () {
       applySiteList(parseSiteText($('autoList').value));
     });
-    $('siteExport').addEventListener('click', exportSiteList);
-    $('siteImport').addEventListener('click', importSiteList);
+    on('siteExport', 'click', exportSiteList);
+    on('siteImport', 'click', importSiteList);
 
-    $('clearCache').addEventListener('click', function () {
+    on('clearCache', 'click', function () {
       cache = {}; cacheDirty = true; flushCache();
       toast('缓存已清空'); syncPanel(); syncSheet();
     });
-    $('resetBall').addEventListener('click', function () {
+    on('resetBall', 'click', function () {
       cfg.ballPos = { edge: 'right', pos: 0.55 };
       saveCfg();
       if (elBall) {
@@ -1762,14 +1874,14 @@
       }
       toast('悬浮球位置已重置');
     });
-    $('hideBall').addEventListener('click', function () {
+    on('hideBall', 'click', function () {
       cfg.ball = false; saveCfg();
       elBall.style.display = 'none';
       closePanel();
       toast('悬浮球已隐藏，可从脚本菜单打开面板');
     });
 
-    $('bubClose').addEventListener('click', function () { elBubble.style.display = 'none'; });
+    on('bubClose', 'click', function () { elBubble.style.display = 'none'; });
   }
 
   /* ============================================================
