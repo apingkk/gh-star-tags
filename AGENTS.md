@@ -11,6 +11,7 @@
 - `clip-guard.user.js`：拦截网页静默写入系统剪贴板
 - `page-translate.user.js`：整页双语翻译（滚到哪翻到哪）+ 动态菜单跟随 + 划词即译，引擎可选 Google / 微软 / 自填 LLM
 - `linkify-text-urls.user.js`：纯文本网址自动转可点击链接（用户自写，@author Doubao）
+- `bing-rewards.user.js`：微软 Rewards 每日任务（改写自 huaisha2049 的同名脚本，`@license GPL-3.0-or-later`）
 - `README.md`、`LICENSE`（MIT）、`.gitignore`
 
 本地工作副本在 `/storage/emulated/0/EtaProjects/coolapk/gh-star-tags-repo/`，改动后同步一份到本目录。
