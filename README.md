@@ -273,7 +273,7 @@ LLM 服务商预置（`服务配置 → LLM 服务商`，选中后 Base URL 与�
 | Ollama 本地 | `http://127.0.0.1:11434/v1` | `qwen3:8b` |
 | 自定义 | 自己填 | 自己填 |
 
-模型名都能手动改；填完 Key 点「测试连接」会发一句 `Hello, this is a connection test.` 验证。
+模型名都能手动改；填完 Key 点「测试连接」会发一句 `Hello, this is a connection test.` 验证。Key 输入框默认掩码显示，右侧「显示」可核对已填内容、「清空」可清掉重填；测试失败时提示里带服务商名与 Key 尾号，方便判断是不是贴错了别家的 Key。
 
 Google 和微软是免密钥公共接口，有失效风险；长期稳定建议用预置 LLM。
 
