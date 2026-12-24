@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GitHub 星标分类（标签管理）
 // @namespace    https://eta.local/gh-star-tags
-// @version      2.7.5
+// @version      2.7.6
 // @description  给 GitHub 星标仓库打标签分类；左侧垂直标签树（内联排序/反转、展开记忆）、常用入口（星标/复刻/我的仓库/开发者设置）、仓库页星标旁「▾ 加入列表」恢复 GitHub 移动端被移除的 Star Lists 入口、深浅色自适应、坚果云 WebDAV 同步｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        https://github.com/*
@@ -1330,7 +1330,24 @@
     return '';
   }
 
+  function alEnsureStyle() {
+    if (document.getElementById('ghst-al-style')) return;
+    var st = document.createElement('style');
+    st.id = 'ghst-al-style';
+    st.textContent = [
+      'button[data-ghst-al="1"]{width:auto!important;max-width:none!important;min-width:0!important;',
+      'display:inline-flex!important;align-items:center!important;overflow:visible!important;',
+      'text-overflow:clip!important;white-space:nowrap!important;padding-left:10px!important;padding-right:10px!important;flex:0 0 auto!important}',
+      'button[data-ghst-al="1"] .ghst-al-label{margin-left:6px;font-size:12px;line-height:1;',
+      'white-space:nowrap;font-weight:600;overflow:visible!important}',
+      '#ghst-addlist-btn{width:auto!important;flex:0 0 auto!important;padding-left:6px!important;padding-right:6px!important}'
+    ].join('');
+    (document.head || document.documentElement).appendChild(st);
+  }
+
   function alDecorateStar(starBtn) {
+    alEnsureStyle();
+    if (starBtn.getAttribute('data-ghst-al') !== '1') starBtn.setAttribute('data-ghst-al', '1');
     var label = starBtn.querySelector('.ghst-al-label');
     if (!label) {
       // 移动端按钮里带隐藏的 "Star" 文本，不能靠 textContent 判断是否已有文字；
@@ -1339,18 +1356,15 @@
       label.className = 'ghst-al-label';
       label.style.cssText = 'margin-left:6px;font-size:12px;line-height:1;white-space:nowrap;font-weight:600';
       starBtn.appendChild(label);
-      starBtn.style.width = 'auto';
-      starBtn.style.minWidth = '0';
-      starBtn.style.paddingLeft = '10px';
-      starBtn.style.paddingRight = '10px';
-      starBtn.style.display = 'inline-flex';
-      starBtn.style.alignItems = 'center';
-      starBtn.style.whiteSpace = 'nowrap';
-      starBtn.setAttribute('data-ghst-al', '1');
     }
     var count = alStarCount();
     var text = count ? ('星标 ' + count) : '星标';
     if (label.textContent !== text) label.textContent = text;
+    // 仍被裁切时退化成只显示数量，保证百分比可见
+    if (count && starBtn.scrollWidth > starBtn.clientWidth + 2) {
+      var short = count;
+      if (label.textContent !== short) label.textContent = short;
+    }
   }
 
   function alCleanup() {
@@ -1420,6 +1434,7 @@
       var btn = document.getElementById(AL_BTN);
       var starBtn = alFindStar();
       if (btn && starBtn && starBtn.parentNode) {
+        alDecorateStar(starBtn);
         if (btn.previousElementSibling !== starBtn) {
           starBtn.parentNode.insertBefore(btn, starBtn.nextSibling);
           alJoin(starBtn, btn);
