@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GitHub 星标分类（标签管理）
 // @namespace    https://eta.local/gh-star-tags
-// @version      2.7.1
+// @version      2.7.2
 // @description  给 GitHub 星标仓库打标签分类；左侧垂直标签树（内联排序/反转、展开记忆）、常用入口（星标/复刻/我的仓库/开发者设置）、仓库页星标旁「▾ 加入列表」恢复 GitHub 移动端被移除的 Star Lists 入口、深浅色自适应、坚果云 WebDAV 同步｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        https://github.com/*
@@ -1266,7 +1266,13 @@
   }
 
   function alJoin(starBtn, btn) {
-    // 不改父容器布局：竖屏时强制 flex/nowrap 会把旁边的星标数挤出可视区
+    // 只把 Star 按钮和 ▾ 拉到同一行；不动兄弟节点的其它布局
+    var parent = starBtn.parentNode;
+    if (parent && parent.nodeType === 1 && parent.children.length <= 3) {
+      parent.style.flexWrap = 'nowrap';
+      parent.style.flexDirection = 'row';
+      parent.style.alignItems = 'stretch';
+    }
     starBtn.style.borderTopRightRadius = '0';
     starBtn.style.borderBottomRightRadius = '0';
     starBtn.style.marginRight = '0';
@@ -1276,24 +1282,91 @@
     btn.style.borderLeft = 'none';
   }
 
+  // 宽屏下 GitHub 自己会渲染 Star Lists 的 ▾（<details>/<summary>），此时不能再插一个
+  function alHasNativeCaret(starBtn) {
+    var p = starBtn.parentNode;
+    if (!p) return false;
+    if (p.querySelector('details, summary')) return true;
+    var g = p.parentNode;
+    if (g && g.nodeType === 1 && g.children.length <= 4 && g.querySelector('details, summary')) return true;
+    return false;
+  }
+
+  // 竖屏下 GitHub 把 Star 按钮收成纯图标、星标数藏进「关于」区；把「星标 13.9k」补回按钮里
+  function alStarCount() {
+    var links = document.querySelectorAll('a[href$="/stargazers"]');
+    for (var i = 0; i < links.length; i++) {
+      var m = (links[i].textContent || '').match(/\d[\d.,]*\s*[kKmM]?/);
+      if (m) return m[0].replace(/\s+/g, '');
+    }
+    return '';
+  }
+
+  function alDecorateStar(starBtn) {
+    var label = starBtn.querySelector('.ghst-al-label');
+    if (!label) {
+      var txt = (starBtn.textContent || '').replace(/\s+/g, '');
+      if (txt.indexOf('星标') !== -1 || /Star/i.test(txt)) return; // 宽屏本来就有文字
+      label = document.createElement('span');
+      label.className = 'ghst-al-label';
+      label.style.cssText = 'margin-left:6px;font-size:12px;line-height:1;white-space:nowrap;font-weight:600';
+      starBtn.appendChild(label);
+      starBtn.style.width = 'auto';
+      starBtn.style.minWidth = '0';
+      starBtn.style.paddingLeft = '10px';
+      starBtn.style.paddingRight = '10px';
+      starBtn.style.display = 'inline-flex';
+      starBtn.style.alignItems = 'center';
+      starBtn.setAttribute('data-ghst-al', '1');
+    }
+    var count = alStarCount();
+    var text = count ? ('星标 ' + count) : '星标';
+    if (label.textContent !== text) label.textContent = text;
+  }
+
+  function alCleanup() {
+    var b = document.getElementById(AL_BTN);
+    if (b) b.remove();
+    var labels = document.querySelectorAll('.ghst-al-label');
+    labels.forEach(function (n) {
+      var host = n.parentNode;
+      n.remove();
+      if (host && host.getAttribute && host.getAttribute('data-ghst-al') === '1') {
+        host.style.width = '';
+        host.style.minWidth = '';
+        host.style.paddingLeft = '';
+        host.style.paddingRight = '';
+        host.style.display = '';
+        host.style.alignItems = '';
+        host.removeAttribute('data-ghst-al');
+      }
+    });
+    alClose();
+  }
+
   function alTryInit() {
-    if (document.getElementById(AL_BTN)) return true;
-    // 已装过 restore-github-starlist 就不再插入，免得两个 ▽ 并排
-    if (document.getElementById('gh-add-to-list-btn')) return true;
+    // 已装过 restore-github-starlist 就不再插入
+    if (document.getElementById('gh-add-to-list-btn')) { alCleanup(); return true; }
     var repo = currentRepo();
-    if (!repo) return false;
+    if (!repo) { alCleanup(); return false; }
     var starBtn = alFindStar();
     if (!starBtn || !starBtn.parentNode) return false;
+    if (alHasNativeCaret(starBtn)) { alCleanup(); return true; }
+
+    alDecorateStar(starBtn);
+    if (document.getElementById(AL_BTN)) return true;
 
     var btn = starBtn.cloneNode(false);
     btn.removeAttribute('id');
     btn.removeAttribute('data-testid');
     btn.removeAttribute('aria-label');
+    btn.removeAttribute('data-ghst-al');
     btn.id = AL_BTN;
     btn.type = 'button';
     btn.title = '加入列表';
     btn.setAttribute('aria-label', '加入列表');
     btn.innerHTML = AL_CARET;
+    btn.style.width = 'auto';
     btn.style.paddingLeft = '6px';
     btn.style.paddingRight = '6px';
     btn.style.minWidth = '0';
@@ -1336,6 +1409,8 @@
     if (document.documentElement) obs.observe(document.documentElement, { childList: true, subtree: true });
     document.addEventListener('turbo:load', alTryInit);
     document.addEventListener('turbo:render', alTryInit);
+    window.addEventListener('resize', alSchedule);
+    window.addEventListener('orientationchange', alSchedule);
   })();
 
   // ---------- 悬浮入口 ----------
