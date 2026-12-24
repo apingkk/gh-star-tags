@@ -4,7 +4,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-三个针对手机浏览器的 Violentmonkey / Tampermonkey 脚本（外加已迁出的 H5 视频工具箱，见文末）：
+四个针对手机浏览器的 Violentmonkey / Tampermonkey 脚本（外加已迁出的 H5 视频工具箱，见文末）：
 
 | 脚本 | 安装 | 作用 |
 | --- | :---: | --- |
@@ -12,6 +12,7 @@
 | **GitHub 星标分类（标签管理）** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/gh-star-tags.user.js) | 给 GitHub 星标仓库打标签，支持坚果云 WebDAV 同步 |
 | **必应：点结果直达网页** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/bing-skip-app-dialog.user.js) | 跳过「继续…/打开必应应用」弹窗，点搜索结果直接进网页 |
 | **网页剪贴板写入拦截** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/clip-guard.user.js) | 拦掉网页往系统剪贴板静默塞推广口令，黑白名单可切换、可导入导出 |
+| **网页翻译（双语对照）** | [📥 点击安装](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/page-translate.user.js) | 滚到哪翻到哪的整页双语翻译，动态菜单跟随翻译，划词即译，可选 Google / 微软 / 自填 LLM |
 
 > 点击「📥 点击安装」会打开脚本源码文件；如果装了 Violentmonkey / Tampermonkey，页面会直接弹出安装确认。
 > 没装的话先装脚本管理器：[Violentmonkey](https://violentmonkey.github.io/) · [Tampermonkey](https://www.tampermonkey.net/)
@@ -209,6 +210,74 @@
 ---
 
 <details open>
+<summary><strong>四、网页翻译（双语对照）</strong></summary>
+
+<details open>
+<summary><strong>功能</strong></summary>
+
+整页双语翻译：点一下悬浮球，滚到哪翻到哪，原文保留、译文跟在段落后面；后加载的内容和展开的菜单也会自动跟上。
+
+- **瀑布流翻译**：用 `IntersectionObserver` 靠近视口才发请求，滚到才翻，不会一次性把整页文本发完
+- **动态内容跟随**：`MutationObserver` 盯着新插入的节点，折叠菜单、二级三级目录、点击展开的列表都会跟着翻
+- **划词即译**：选中文字后旁边冒出一个「翻译」气泡按钮，点开显示译文，译文可以滚动看长句
+- **悬浮球**：右下角，缩放到桌面模式也贴在可视区；单击开关本页翻译，长按开设置面板
+- **多语言自动识别**：后端自动判断源语言，译成设定语言；默认简体中文，可切繁體、English、日本語、한국어、Русский、Français、Deutsch、Español
+- **译文位置可选**：段落下方（默认）或行内追加
+- **本地缓存**：翻译过的句子存本机 GM 存储，最多 600 条，滚回去不重发请求；设置里可一键清空
+- **自己的密钥只存本地**：API Key 存在脚本管理器里，不上传、不写进脚本源码
+
+</details>
+
+<details open>
+<summary><strong>安装</strong></summary>
+
+- 点这里安装 → **[📥 安装 网页翻译脚本](https://raw.githubusercontent.com/Apingkk/gh-star-tags/main/page-translate.user.js)**
+- 首次使用会请求访问翻译接口的域名权限（`@connect *` 以便填入自建 LLM 端点），脚本管理器弹窗点允许
+
+</details>
+
+<details open>
+<summary><strong>翻译引擎</strong></summary>
+
+面板里三选一：
+
+| 引擎 | 说明 |
+| --- | --- |
+| Google（免配置） | 走公共 `translate_a` 接口，不用填密钥，响应快；属于非官方接口，可能被限流或失效，建议配合代理 |
+| 微软 Edge（免配置） | 走 Edge 翻译的公共接口，不用填密钥，支持一次请求批量翻译多段，适合长文 |
+| LLM（自填） | OpenAI 兼容接口，填 Base URL / API Key / Model，默认 `https://api.deepseek.com/v1` + `deepseek-chat` |
+
+Google 和微软是免密钥公共接口，有失效风险；长期稳定建议用自填 LLM。
+
+</details>
+
+<details open>
+<summary><strong>使用</strong></summary>
+
+1. 打开任意外文网页（移动浏览器建议先开「桌面网站模式」）。
+2. 点右下角悬浮球，开始翻译本页（球变蓝）；再点一次停止并还原页面。
+3. 长按悬浮球打开设置面板：切换引擎、目标语言、译文位置，填 LLM 配置，清空缓存，隐藏悬浮球。
+4. 手指拖选任意文字，松开后选区旁出现「翻译」，点一下看译文气泡。
+5. 悬浮球被隐藏后，从脚本管理器的脚本菜单里选「翻译设置」重新打开面板。
+
+</details>
+
+<details open>
+<summary><strong>已知限制</strong></summary>
+
+- Google / 微软接口为非官方公共接口，可能被限流、需要代理或随时失效，失效时换引擎即可
+- 段落下方模式会在段落后面插一个译文块；页面容器是 `flex` / `grid` 时布局可能被影响，此时切换到行内追加
+- 只处理主文档，`iframe` 里的内容不翻译
+- 译文按整个块翻译，跨段落的长句可能被拆成两段译文
+- 同页面结构强依赖的选择器较少，但个别站点的特殊 DOM（如 canvas 渲染文本）无法翻译
+
+</details>
+
+</details>
+
+---
+
+<details open>
 <summary><strong>更新说明</strong></summary>
 
 每个版本的改动都记录在 [Releases](https://github.com/Apingkk/gh-star-tags/releases) 页面（含更新日志与可下载的 `.user.js` 附件），本 README 只描述当前功能，不再逐条罗列更新。
@@ -222,6 +291,7 @@
 gh-star-tags.user.js              GitHub 星标分类（标签管理）
 bing-skip-app-dialog.user.js      必应：点结果直达网页
 clip-guard.user.js                网页剪贴板写入拦截
+page-translate.user.js            网页翻译（双语对照）
 README.md
 LICENSE
 ```
