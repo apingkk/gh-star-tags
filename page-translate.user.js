@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         网页翻译（双语对照 · 滚到哪翻到哪）
 // @namespace    https://eta.local/page-translate
-// @version      1.0.0
-// @description  整页懒加载双语翻译 + 动态菜单跟随 + 划词即译，支持 Google / 微软 / 自填 LLM 三种后端，桌面模式可用｜AI 生成的自用脚本
+// @version      1.1.0
+// @description  整页懒加载双语翻译 + 动态菜单跟随 + 划词即译，支持 Google / 微软 / 自填 LLM 三种后端，可切换仅显示译文，桌面模式可用｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        *://*/*
 // @run-at       document-end
@@ -75,7 +75,7 @@
   const DEFAULTS = {
     engine: 'google',          // google | microsoft | llm
     targetLang: 'zh-Hans',
-    displayMode: 'below',      // below（段落下方）| inline（行内追加）
+    displayMode: 'below',      // below（段落下方）| inline（行内追加）| only（仅译文）
     llm: { baseUrl: 'https://api.deepseek.com/v1', key: '', model: 'deepseek-chat' },
     ball: true
   };
@@ -97,6 +97,7 @@
     const c = Object.assign({}, DEFAULTS, raw);
     c.llm = Object.assign({}, DEFAULTS.llm, raw.llm || {});
     if (!LANGS[c.targetLang]) c.targetLang = 'zh-Hans';
+    if (['below', 'inline', 'only'].indexOf(c.displayMode) < 0) c.displayMode = 'below';
     if (['google', 'microsoft', 'llm'].indexOf(c.engine) < 0) c.engine = 'google';
     return c;
   }
@@ -302,7 +303,7 @@
   const INLINE_ONLY = { TD: 1, TH: 1, LI: 1, DT: 1, DD: 1, LABEL: 1, BUTTON: 1, OPTION: 1, SUMMARY: 1, LEGEND: 1 };
   const BLOCK_CHILD_SEL = 'p,div,li,h1,h2,h3,h4,h5,h6,td,th,ul,ol,dl,table,section,article,blockquote,pre,form,nav,header,footer,main,aside,figure,details,hgroup,menu';
   const EXCLUDE_SEL = 'script,style,noscript,textarea,option,code,pre,kbd,samp,svg,math,canvas,iframe,'
-    + '[translate="no"],[contenteditable=""],[contenteditable="true"],.pt-trans,.pt-skip,.pt-ignore';
+    + '[translate="no"],[contenteditable=""],[contenteditable="true"],.pt-trans,.pt-orig,.pt-skip,.pt-ignore';
   const NEED_TRANS_RE = /[A-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF\u0590-\u06FF\u0900-\u097F\u0E00-\u0E7F\u1E00-\u1EFF\u3040-\u30FF\uAC00-\uD7AF]/;
 
   const state = {
@@ -311,7 +312,7 @@
     mo: null,
     queue: [],
     flushTimer: 0,
-    pending: new Set(),
+    pending: new WeakSet(),
     scanRoots: new Set(),
     scanTimer: 0,
     inflight: 0
@@ -334,6 +335,7 @@
   function isExcluded(el) {
     if (!el || !el.closest) return true;
     if (el.isContentEditable) return true;
+    if (el.closest('.pt-hide')) return true;
     try { if (el.closest(EXCLUDE_SEL)) return true; } catch (e) { return true; }
     return false;
   }
@@ -375,15 +377,17 @@
       if (skipText(text)) continue;
 
       let block = nearestBlock(el);
+      if (block && block.hasAttribute('data-pt-done')) continue;
       let blockMode = false;
       let useText = text;
 
-      if (block && cfg.displayMode === 'below'
+      if (block && cfg.displayMode !== 'inline'
         && !INLINE_ONLY[block.tagName]
         && !block.hasAttribute('data-pt-done')
         && !hasBlockChild(block)) {
         const bt = normalize(block.textContent);
-        if (bt.length >= 25 && bt.length <= 900) {
+        const shortOk = /^(P|H[1-6]|BLOCKQUOTE|FIGCAPTION)$/.test(block.tagName) && bt.length >= 2;
+        if (bt.length <= 900 && (bt.length >= 25 || shortOk)) {
           blockMode = true;
           useText = bt;
           block.setAttribute('data-pt-done', '1');
@@ -442,7 +446,9 @@
   function flushQueue() {
     state.flushTimer = 0;
     if (!state.running || !state.queue.length) return;
-    const batch = state.queue.splice(0, 40).filter(function (t) { return t.node.isConnected; });
+    const batch = state.queue.splice(0, 40).filter(function (t) {
+      return t.blockMode ? !!(t.block && t.block.isConnected) : t.node.isConnected;
+    });
     if (!batch.length) { if (state.queue.length) scheduleFlush(60); return; }
     const texts = batch.map(function (t) { return t.text; });
     translateMany(texts).then(function (res) {
@@ -459,39 +465,65 @@
     const clean = normalize(zh);
     if (!clean) return;
     if (normalize(task.text).toLowerCase() === clean.toLowerCase()) return;
+    const only = cfg.displayMode === 'only';
 
+    // ---- 块模式：整段翻译，译文自成一块 ----
     if (task.blockMode && task.block && task.block.isConnected) {
+      const block = task.block;
       let pdisp = '';
-      try { pdisp = getComputedStyle(task.block.parentElement).display; } catch (e) {}
+      try { pdisp = getComputedStyle(block.parentElement).display; } catch (e) {}
       if (!/flex|grid/i.test(pdisp)) {
-        const el = document.createElement('div');
+        const nx = block.nextElementSibling;
+        if (nx && nx.classList && nx.classList.contains('pt-trans') && normalize(nx.textContent) === clean) {
+          if (only) block.classList.add('pt-hide');
+          return;                                   // 已有同样译文，不重复插入
+        }
+        const tag = /^H[1-6]$/.test(block.tagName) ? block.tagName : 'DIV';
+        const el = document.createElement(tag);
         el.className = 'pt-trans pt-block';
         el.setAttribute('translate', 'no');
         el.textContent = clean;
-        if (task.block.parentNode) {
-          task.block.insertAdjacentElement('afterend', el);
-          return;
-        }
+        block.insertAdjacentElement('afterend', el);
+        if (only) block.classList.add('pt-hide');
+        return;
       }
     }
 
-    if (!task.node || !task.node.isConnected || !task.node.parentNode) return;
+    // ---- 行内模式：文本节点后追加译文 ----
+    const node = task.node;
+    if (!node || !node.isConnected || !node.parentNode) return;
+
+    let nx = node.nextSibling;
+    if (nx && nx.nodeType === 1 && nx.classList && nx.classList.contains('pt-trans') && normalize(nx.textContent) === clean) {
+      return;                                       // 已翻译过
+    }
+
+    let host = node;
+    if (only) {
+      // 原文包一层，方便隐藏，译文顶替原位置
+      if (!node.__ptWrap || !node.__ptWrap.isConnected) {
+        const w = document.createElement('span');
+        w.className = 'pt-orig';
+        node.parentNode.insertBefore(w, node);
+        w.appendChild(node);
+        node.__ptWrap = w;
+      }
+      host = node.__ptWrap;
+    }
+
     const sp = document.createElement('span');
     sp.className = 'pt-trans pt-inline';
     sp.setAttribute('translate', 'no');
-    sp.textContent = ' ' + clean;
-    if (task.blockMode && task.block && task.block.isConnected) {
-      task.block.appendChild(sp);   // 块是 flex/grid 项时，译文追加到块尾部
-      return;
-    }
-    task.node.parentNode.insertBefore(sp, task.node.nextSibling);
+    sp.textContent = clean;
+    host.parentNode.insertBefore(sp, host.nextSibling);
   }
 
   function startPageTranslate() {
     if (state.running) return;
     state.running = true;
-    state.pending.clear();
+    state.pending = new WeakSet();
     state.queue.length = 0;
+    document.documentElement.classList.toggle('pt-mode-only', cfg.displayMode === 'only');
     collect(document.body);
     observeMutations();
     updateBall();
@@ -504,12 +536,22 @@
     if (state.mo) { try { state.mo.disconnect(); } catch (e) {} state.mo = null; }
     if (state.flushTimer) { clearTimeout(state.flushTimer); state.flushTimer = 0; }
     state.queue.length = 0;
-    state.pending.clear();
+    state.pending = new WeakSet();
     state.scanRoots.clear();
     const trans = document.querySelectorAll('.pt-trans');
     for (let i = 0; i < trans.length; i++) trans[i].remove();
     const done = document.querySelectorAll('[data-pt-done]');
     for (let i = 0; i < done.length; i++) done[i].removeAttribute('data-pt-done');
+    const hidden = document.querySelectorAll('.pt-hide');
+    for (let i = 0; i < hidden.length; i++) hidden[i].classList.remove('pt-hide');
+    const wraps = document.querySelectorAll('.pt-orig');
+    for (let i = 0; i < wraps.length; i++) {
+      const w = wraps[i], p = w.parentNode;
+      if (!p) continue;
+      while (w.firstChild) p.insertBefore(w.firstChild, w);
+      p.removeChild(w);
+    }
+    document.documentElement.classList.remove('pt-mode-only');
     updateBall();
   }
 
@@ -556,12 +598,24 @@
    * 5. 页面内译文样式
    * ============================================================ */
   addPageStyle([
-    '.pt-block{display:block!important;margin:4px 0 2px!important;padding-left:10px!important;',
-    'border-left:2px solid rgba(85,150,255,.7)!important;color:inherit!important;opacity:.95!important;',
-    'font-size:.96em!important;line-height:1.6!important;text-align:inherit!important;white-space:normal!important;',
-    'font-family:inherit!important;text-indent:0!important;}',
-    '.pt-inline{color:inherit!important;opacity:.82!important;border-bottom:1px dashed rgba(120,160,255,.55)!important;',
-    'font-size:inherit!important;line-height:inherit!important;}'
+    /* 段落下方译文块：左侧细强调线 + 略微收窄的字号，保持行距与原文一致 */
+    '.pt-block{display:block!important;margin:2px 0 14px!important;padding:0 0 0 11px!important;',
+    'border-left:3px solid rgba(74,144,255,.55)!important;border-radius:2px!important;',
+    'color:inherit!important;opacity:.94!important;font-size:.96em!important;line-height:1.68!important;',
+    'text-align:inherit!important;text-indent:0!important;white-space:normal!important;',
+    'font-family:inherit!important;letter-spacing:inherit!important;word-break:break-word!important;}',
+    /* 行内/短文本：译文另起一行，弱化颜色，不再用虚线下划线 */
+    '.pt-inline{display:block!important;margin:3px 0 0!important;padding:0!important;',
+    'color:inherit!important;opacity:.76!important;font-size:.88em!important;line-height:1.5!important;',
+    'font-weight:inherit!important;text-decoration:none!important;white-space:normal!important;',
+    'word-break:break-word!important;}',
+    '.pt-hide{display:none!important;}',
+    'html.pt-mode-only .pt-orig{display:none!important;}',
+    /* 仅译文：隐藏原文，译文顶替原样式 */
+    'html.pt-mode-only .pt-block{margin:0 0 2px!important;padding:0!important;border-left:none!important;',
+    'opacity:1!important;font-size:1em!important;line-height:inherit!important;}',
+    'html.pt-mode-only .pt-inline{display:inline!important;margin:0!important;opacity:1!important;',
+    'font-size:inherit!important;line-height:inherit!important;text-decoration:inherit!important;}'
   ].join(''));
 
   /* ============================================================
@@ -631,6 +685,7 @@
       <select id="mode">
         <option value="below">段落下方</option>
         <option value="inline">行内追加</option>
+        <option value="only">仅译文（隐藏原文）</option>
       </select>
     </div>
     <div class="sec">LLM（OpenAI 兼容）</div>
@@ -902,17 +957,6 @@
       } catch (e) {}
     }
 
-    // 自动跟随页面自身的 hash 变化（SPA 切换路由时重置）
-    let lastHref = location.href;
-    setInterval(function () {
-      if (location.href !== lastHref) {
-        lastHref = location.href;
-        if (state.running) {
-          state.pending.clear();
-          state.queue.length = 0;
-        }
-      }
-    }, 1500);
   }
 
   if (document.readyState === 'loading') {
