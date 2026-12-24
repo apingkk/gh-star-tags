@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         网页翻译（双语对照 · 滚到哪翻到哪）
 // @namespace    https://eta.local/page-translate
-// @version      1.1.0
-// @description  整页懒加载双语翻译 + 动态菜单跟随 + 划词即译，支持 Google / 微软 / 自填 LLM 三种后端，可切换仅显示译文，桌面模式可用｜AI 生成的自用脚本
+// @version      1.2.0
+// @description  整页懒加载双语翻译 + 动态菜单跟随 + 划词即译，支持 Google / 微软 / 自填 LLM 三种后端，可切换仅显示译文，常用站点可自动翻译，桌面模式可用｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        *://*/*
 // @run-at       document-end
@@ -77,7 +77,9 @@
     targetLang: 'zh-Hans',
     displayMode: 'below',      // below（段落下方）| inline（行内追加）| only（仅译文）
     llm: { baseUrl: 'https://api.deepseek.com/v1', key: '', model: 'deepseek-chat' },
-    ball: true
+    ball: true,
+    autoOn: true,              // 常用站点自动翻译
+    autoSites: []              // 自动翻译的站点（hostname 或后缀，每行一个）
   };
 
   const LANGS = {
@@ -99,10 +101,35 @@
     if (!LANGS[c.targetLang]) c.targetLang = 'zh-Hans';
     if (['below', 'inline', 'only'].indexOf(c.displayMode) < 0) c.displayMode = 'below';
     if (['google', 'microsoft', 'llm'].indexOf(c.engine) < 0) c.engine = 'google';
+    if (!Array.isArray(c.autoSites)) c.autoSites = [];
+    c.autoSites = c.autoSites.map(normHost).filter(Boolean);
     return c;
   }
   function saveCfg() { gmSet(CFG_KEY, cfg); }
   let cfg = loadCfg();
+
+  // 站点名归一化：去协议 / 路径 / 端口 / 前导 www.
+  function normHost(v) {
+    var s = String(v || '').trim().toLowerCase();
+    if (!s) return '';
+    s = s.replace(/^[a-z][a-z0-9+.-]*:\/\//, '');
+    s = s.replace(/[/?#].*$/, '');
+    s = s.replace(/:\d+$/, '');
+    s = s.replace(/^www\./, '');
+    return s;
+  }
+
+  // 当前页面是否在该站点名单里（支持子域）
+  function siteMatch(host) {
+    host = normHost(host || location.hostname);
+    if (!host) return false;
+    for (var i = 0; i < cfg.autoSites.length; i++) {
+      var s = cfg.autoSites[i];
+      if (!s) continue;
+      if (host === s || host.slice(-(s.length + 1)) === '.' + s) return true;
+    }
+    return false;
+  }
 
   /* ============================================================
    * 2. 缓存（FNV-1a 哈希 + 条数上限）
@@ -315,7 +342,8 @@
     pending: new WeakSet(),
     scanRoots: new Set(),
     scanTimer: 0,
-    inflight: 0
+    inflight: 0,
+    autoDone: false
   };
 
   function normalize(s) {
@@ -461,6 +489,24 @@
     });
   }
 
+  // 把原块的排版量抄到译文元素上（only 模式下译文承担原文的角色）
+  function copyTypography(src, dst) {
+    let cs = null;
+    try { cs = getComputedStyle(src); } catch (e) { return; }
+    if (!cs) return;
+    const set = function (k, v) {
+      if (v) try { dst.style.setProperty(k, v, 'important'); } catch (e) {}
+    };
+    set('font-size', cs.fontSize);
+    set('line-height', cs.lineHeight);
+    set('font-family', cs.fontFamily);
+    set('font-weight', cs.fontWeight);
+    set('letter-spacing', cs.letterSpacing);
+    set('text-align', cs.textAlign);
+    set('margin-top', cs.marginTop);
+    set('margin-bottom', cs.marginBottom);
+  }
+
   function applyTranslation(task, zh) {
     const clean = normalize(zh);
     if (!clean) return;
@@ -483,6 +529,7 @@
         el.className = 'pt-trans pt-block';
         el.setAttribute('translate', 'no');
         el.textContent = clean;
+        if (only) copyTypography(block, el);   // 仅译文：译文就是正文，沿用原块字号 / 行高 / 段间距
         block.insertAdjacentElement('afterend', el);
         if (only) block.classList.add('pt-hide');
         return;
@@ -612,7 +659,7 @@
     '.pt-hide{display:none!important;}',
     'html.pt-mode-only .pt-orig{display:none!important;}',
     /* 仅译文：隐藏原文，译文顶替原样式 */
-    'html.pt-mode-only .pt-block{margin:0 0 2px!important;padding:0!important;border-left:none!important;',
+    'html.pt-mode-only .pt-block{margin:0 0 1em!important;padding:0!important;border-left:none!important;',
     'opacity:1!important;font-size:1em!important;line-height:inherit!important;}',
     'html.pt-mode-only .pt-inline{display:inline!important;margin:0!important;opacity:1!important;',
     'font-size:inherit!important;line-height:inherit!important;text-decoration:inherit!important;}'
@@ -640,7 +687,12 @@
   .row label{flex:0 0 74px;color:#9aa4b2;font-size:12px;}
   select,input{flex:1;min-width:0;background:#0e1116;color:#e9edf2;border:1px solid #2a3038;
     border-radius:8px;padding:7px 8px;font:13px/1.2 inherit;outline:none;}
-  select:focus,input:focus{border-color:#2d7ff9;}
+  select:focus,input:focus,textarea:focus{border-color:#2d7ff9;}
+  textarea{flex:1;min-width:0;background:#0e1116;color:#e9edf2;border:1px solid #2a3038;
+    border-radius:8px;padding:7px 8px;font:12px/1.6 inherit;outline:none;resize:vertical;font-family:inherit;}
+  .sw{flex:1;padding:9px 10px;border-radius:9px;border:1px solid #2a3038;background:#1c2129;
+    text-align:center;cursor:pointer;font-size:13px;}
+  .sw.on{background:#16281a;border-color:#2e5b3a;color:#7fe0a0;}
   button{font:13px/1 inherit;border-radius:9px;padding:11px 12px;border:1px solid #2a3038;
     background:#1c2129;color:#e9edf2;cursor:pointer;}
   button:active{opacity:.8;}
@@ -687,6 +739,20 @@
         <option value="inline">行内追加</option>
         <option value="only">仅译文（隐藏原文）</option>
       </select>
+    </div>
+    <div class="sec">自动翻译</div>
+    <div class="row">
+      <span class="sw" id="autoSw">自动翻译：开启</span>
+      <button class="ghost" id="siteToggle">加入本站</button>
+    </div>
+    <div class="row">
+      <textarea id="autoList" rows="3" placeholder="每行一个站点，如 news.cn（含子域）"></textarea>
+    </div>
+    <div class="row small">
+      <span id="siteState">名单 0 个</span>
+      <span class="link" id="siteSave">保存名单</span>
+      <span class="link" id="siteExport">导出</span>
+      <span class="link" id="siteImport">导入</span>
     </div>
     <div class="sec">LLM（OpenAI 兼容）</div>
     <div class="row"><label>Base URL</label><input id="llmBase" placeholder="https://api.deepseek.com/v1"></div>
@@ -799,6 +865,90 @@
     btn.textContent = state.running ? '停止翻译' : '翻译本页';
     btn.classList.toggle('stop', state.running);
     shadow.getElementById('cacheInfo').textContent = '缓存 ' + Object.keys(cache).length + ' 条';
+
+    const sw = shadow.getElementById('autoSw');
+    sw.textContent = '自动翻译：' + (cfg.autoOn ? '开启' : '关闭');
+    sw.classList.toggle('on', !!cfg.autoOn);
+    const here = normHost(location.hostname);
+    const inList = siteMatch(here);
+    shadow.getElementById('siteToggle').textContent = inList ? '移出本站' : '加入本站';
+    shadow.getElementById('autoList').value = cfg.autoSites.join('\n');
+    shadow.getElementById('siteState').textContent = '名单 ' + cfg.autoSites.length + ' 个'
+      + (inList ? ' · 本站已开启' : ' · 本站未加入');
+  }
+
+  // 名单解析 / 保存 / 导入导出
+  function parseSiteList(text) {
+    const out = [];
+    String(text || '').split(/[\s,，;；]+/).forEach(function (x) {
+      const h = normHost(x);
+      if (h && out.indexOf(h) < 0) out.push(h);
+    });
+    return out;
+  }
+
+  function applySiteList(list, quiet) {
+    cfg.autoSites = list;
+    saveCfg();
+    syncPanel();
+    if (!quiet) toast('名单已保存（' + list.length + ' 个）');
+  }
+
+  function exportSiteList() {
+    const payload = {
+      format: 'page-translate-auto-sites',
+      version: 1,
+      autoOn: !!cfg.autoOn,
+      sites: cfg.autoSites
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'page-translate-auto-sites.json';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () {
+      try { a.remove(); URL.revokeObjectURL(url); } catch (e) {}
+    }, 3000);
+    toast('已导出 ' + cfg.autoSites.length + ' 个站点');
+  }
+
+  function importSiteList() {
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.accept = '.json,application/json,text/plain';
+    inp.style.display = 'none';
+    inp.addEventListener('change', function () {
+      const f = inp.files && inp.files[0];
+      if (!f) { inp.remove(); return; }
+      const fr = new FileReader();
+      fr.onload = function () {
+        let list = [];
+        let autoOn = null;
+        try {
+          const j = JSON.parse(String(fr.result));
+          if (Array.isArray(j)) list = j;
+          else if (j && Array.isArray(j.sites)) { list = j.sites; autoOn = j.autoOn; }
+          else list = parseSiteList(String(fr.result));
+        } catch (e) {
+          list = parseSiteList(String(fr.result));   // 不是 JSON 就按纯文本解析
+        }
+        const merged = [];
+        parseSiteList(list.join('\n')).forEach(function (h) {
+          if (merged.indexOf(h) < 0) merged.push(h);
+        });
+        if (autoOn !== null && autoOn !== undefined) cfg.autoOn = !!autoOn;
+        applySiteList(merged, true);
+        toast('已导入 ' + merged.length + ' 个站点');
+      };
+      fr.onerror = function () { toast('读取文件失败'); };
+      fr.readAsText(f);
+      inp.remove();
+    });
+    document.body.appendChild(inp);
+    inp.click();
   }
 
   function bindUI() {
@@ -836,6 +986,31 @@
     $('llmBase').addEventListener('change', function (e) { cfg.llm.baseUrl = e.target.value.trim(); saveCfg(); });
     $('llmKey').addEventListener('change', function (e) { cfg.llm.key = e.target.value.trim(); saveCfg(); });
     $('llmModel').addEventListener('change', function (e) { cfg.llm.model = e.target.value.trim(); saveCfg(); });
+
+    $('autoSw').addEventListener('click', function () {
+      cfg.autoOn = !cfg.autoOn;
+      saveCfg(); syncPanel();
+      toast('自动翻译已' + (cfg.autoOn ? '开启' : '关闭'));
+    });
+    $('siteToggle').addEventListener('click', function () {
+      const here = normHost(location.hostname);
+      if (!here) return;
+      const i = cfg.autoSites.indexOf(here);
+      if (i >= 0) {
+        cfg.autoSites.splice(i, 1);
+        toast('已移出：' + here);
+      } else {
+        cfg.autoSites.push(here);
+        toast('已加入：' + here);
+      }
+      cfg.autoSites = cfg.autoSites.map(normHost).filter(Boolean);
+      saveCfg(); syncPanel();
+    });
+    $('siteSave').addEventListener('click', function () {
+      applySiteList(parseSiteList($('autoList').value));
+    });
+    $('siteExport').addEventListener('click', exportSiteList);
+    $('siteImport').addEventListener('click', importSiteList);
 
     $('clearCache').addEventListener('click', function () {
       cache = {}; cacheDirty = true; flushCache();
@@ -957,6 +1132,21 @@
       } catch (e) {}
     }
 
+    // 常用站点自动翻译：命名单则等页面有点内容后直接开始
+    if (cfg.autoOn && siteMatch(location.hostname)) autoStart();
+  }
+
+  // 等 body 有内容再开始，最多等 10 秒
+  function autoStart() {
+    if (state.autoDone) return;
+    state.autoDone = true;
+    const tryStart = function (n) {
+      if (state.running) return;
+      if (document.body && document.body.childElementCount) { startPageTranslate(); return; }
+      if (n > 40) return;
+      setTimeout(function () { tryStart(n + 1); }, 250);
+    };
+    setTimeout(function () { tryStart(0); }, 300);
   }
 
   if (document.readyState === 'loading') {
