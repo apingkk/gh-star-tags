@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         网页翻译（双语对照 · 滚到哪翻到哪）
 // @namespace    https://eta.local/page-translate
-// @version      1.4.3
+// @version      1.4.4
 // @description  整页懒加载双语翻译 + 动态菜单跟随 + 划词即译，支持 Google / 微软 / 自填 LLM 三种后端，可切换仅显示译文，自动检测页面语言触发自动翻译，桌面模式可用｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        *://*/*
@@ -61,7 +61,23 @@
   function gmSet(k, v) {
     try { if (typeof GM_setValue === 'function') { GM_setValue(k, v); return; } } catch (e) {}
   }
+  function makeSheet(css) {
+    try {
+      if (typeof CSSStyleSheet === 'function') {
+        const s = new CSSStyleSheet();
+        if (typeof s.replaceSync !== 'function') return null;
+        s.replaceSync(css);
+        return s;
+      }
+    } catch (e) {}
+    return null;
+  }
   function addPageStyle(css) {
+    // 优先 Constructable Stylesheet：不受页面 CSP 的 style-src 限制（1password.com 这类严格 CSP 站点也能生效）
+    const sheet = makeSheet(css);
+    if (sheet) {
+      try { document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]); return; } catch (e) {}
+    }
     if (typeof GM_addStyle === 'function') { try { GM_addStyle(css); return; } catch (e) {} }
     const s = document.createElement('style');
     s.textContent = css;
@@ -1157,9 +1173,15 @@
     host.style.cssText = 'all:initial;position:fixed;top:0;left:0;z-index:2147483647;';
     (document.body || document.documentElement).appendChild(host);
     shadow = host.attachShadow({ mode: 'open' });
-    const st = document.createElement('style');
-    st.textContent = UI_CSS;
-    shadow.appendChild(st);
+    let uiSheet = makeSheet(UI_CSS);
+    if (uiSheet) {
+      try { shadow.adoptedStyleSheets = [uiSheet]; } catch (e) { uiSheet = null; }
+    }
+    if (!uiSheet) {
+      const st = document.createElement('style');
+      st.textContent = UI_CSS;
+      shadow.appendChild(st);
+    }
     const wrap = document.createElement('div');
     wrap.innerHTML = UI_HTML;
     while (wrap.firstChild) shadow.appendChild(wrap.firstChild);
