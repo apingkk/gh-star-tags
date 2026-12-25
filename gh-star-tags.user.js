@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GitHub 星标分类（标签管理）
 // @namespace    https://eta.local/gh-star-tags
-// @version      3.1.0
+// @version      3.1.1
 // @description  给 GitHub 星标仓库打标签分类；左侧垂直标签树（内联排序/反转、展开记忆）、常用入口（星标/复刻/我的仓库/开发者设置）、仓库页星标旁「▾ 加入列表」恢复 GitHub 移动端被移除的 Star Lists 入口、深浅色自适应、坚果云 WebDAV 同步｜AI 生成的自用脚本
 // @author       Eta (AI 生成)
 // @match        https://github.com/*
@@ -252,6 +252,19 @@
     });
   }
 
+  // 用 Constructable Stylesheet 注入样式：不受页面 CSP 的 style-src 限制
+  function makeSheet(css) {
+    try {
+      if (typeof CSSStyleSheet === 'function') {
+        var sh = new CSSStyleSheet();
+        if (typeof sh.replaceSync !== 'function') return null;
+        sh.replaceSync(css);
+        return sh;
+      }
+    } catch (e) {}
+    return null;
+  }
+
   // ---------- 影子 DOM 容器 ----------
   var host = null, shadow = null;
   var btnDragging = false;
@@ -343,7 +356,7 @@
     host.id = 'ghst-host';
     host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483000;';
     shadow = host.attachShadow({ mode: 'open' });
-    shadow.innerHTML = '<style>' + CSS + '</style>' +
+    shadow.innerHTML =
       '<div class="sbar" id="sbar">' +
         '<div class="sbar-hd"><span>🏷 星标分类</span><span class="sbar-hd-r"><button id="sbar-sort" title="排序">⇅</button><button id="sbar-close">收起</button></span></div>' +
         '<div class="sbar-nav" id="sbar-nav"></div>' +
@@ -358,6 +371,17 @@
       '<div class="mask" id="modal-mask" style="display:none"><div class="panel"></div></div>' +
       '<div class="toasts" id="toasts"></div>';
     document.documentElement.appendChild(host);
+
+    // 样式：优先 Constructable Stylesheet，不支持或失败时才回退 <style>
+    var sheet = makeSheet(CSS);
+    if (sheet) {
+      try { shadow.adoptedStyleSheets = [sheet]; } catch (e) { sheet = null; }
+    }
+    if (!sheet) {
+      var stEl = document.createElement('style');
+      stEl.textContent = CSS;
+      shadow.insertBefore(stEl, shadow.firstChild);
+    }
 
     var mask = shadow.querySelector('#modal-mask');
     mask.addEventListener('click', function (e) { if (e.target === mask) closeModal(); });
@@ -1235,11 +1259,11 @@
 
   // 不动 GitHub 自己的按钮/布局：▾ 作为 position:fixed 的独立小按钮贴在 Star 右侧，
   // 位置每次 tick / 滚动 / 缩放时按 Star 的 rect 重算，React 重渲染也带不走它。
+  var alStyled = false;
   function alEnsureStyle() {
-    if (document.getElementById('ghst-al-style')) return;
-    var st = document.createElement('style');
-    st.id = 'ghst-al-style';
-    st.textContent = [
+    if (alStyled) return;
+    alStyled = true;
+    var css = [
       '#ghst-addlist-btn{position:fixed;z-index:2147483002;display:flex;align-items:center;justify-content:center;',
       'width:26px;margin:0;padding:0;min-width:0;box-sizing:border-box;border:1px solid #d0d7de;border-radius:6px;',
       'background:#f6f8fa;color:#1f2328;cursor:pointer;line-height:1;pointer-events:auto;',
@@ -1248,6 +1272,13 @@
       '@media (prefers-color-scheme: dark){#ghst-addlist-btn{background:#21262d;border-color:#30363d;color:#e6edf3}',
       '#ghst-addlist-btn:hover{background:#30363d}}'
     ].join('');
+    var sheet = makeSheet(css);
+    if (sheet) {
+      try { document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]); return; } catch (e) {}
+    }
+    var st = document.createElement('style');
+    st.id = 'ghst-al-style';
+    st.textContent = css;
     (document.head || document.documentElement).appendChild(st);
   }
 
